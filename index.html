@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bookshelf</title>
+<meta name="description" content="A private, offline catalog of your physical books. Scan a barcode, snap a cover, search instantly.">
+<meta name="theme-color" content="#1f3a5f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bookshelf">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <h1>Bookshelf</h1>
+    <span id="count" class="muted"></span>
+  </div>
+  <div class="searchrow">
+    <input id="q" type="search" placeholder="Search title, author, ISBN, tag, shelf…" autocomplete="off" enterkeyhint="search" aria-label="Search books">
+    <button id="viewToggle" class="icon" aria-label="Switch grid or list view" title="Grid / list">
+      <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+    </button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="sortrow">
+    <label>Sort
+      <select id="sort">
+        <option value="added">Recently added</option>
+        <option value="title">Title A–Z</option>
+        <option value="author">Author A–Z</option>
+        <option value="year">Year published</option>
+        <option value="rating">Rating</option>
+      </select>
+    </label>
+    <label>Shelf
+      <select id="shelfFilter"><option value="">All shelves</option></select>
+    </label>
+  </div>
+</header>
+
+<main id="list" class="grid" aria-live="polite"></main>
+<div id="empty" class="empty" hidden>
+  <p class="big">Your shelf is empty.</p>
+  <p>Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.</p>
+</div>
+
+<nav class="bottom">
+  <button id="navSettings" class="navbtn" aria-label="Backup and settings">
+    <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7zm7.4-2.5a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5z"/></svg>
+    <span>Backup</span>
+  </button>
+  <button id="navScan" class="navbtn primary" aria-label="Scan a barcode">
+    <svg viewBox="0 0 24 24"><path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2v14h-2zM14 5h1v14h-1zM17 5h1v14h-1zM20 5h1v14h-1z"/></svg>
+    <span>Scan</span>
+  </button>
+  <button id="navAdd" class="navbtn" aria-label="Add a book by hand">
+    <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+    <span>Add</span>
+  </button>
+</nav>
+
+<!-- Scanner -->
+<dialog id="scanDlg" class="sheet full">
+  <div class="scanwrap">
+    <video id="video" playsinline muted></video>
+    <div class="reticle"><i></i></div>
+    <p id="scanMsg" class="scanmsg">Point the camera at the barcode on the back cover</p>
+    <div class="scanbar">
+      <button id="scanClose" class="btn ghost light">Cancel</button>
+      <label class="btn ghost light">From photo<input id="scanFile" type="file" accept="image/*" hidden></label>
+      <button id="scanManual" class="btn ghost light">Type ISBN</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Add / edit form -->
+<dialog id="editDlg" class="sheet">
+  <form id="editForm" method="dialog">
+    <div class="sheethead">
+      <button type="button" class="btn ghost" id="editCancel">Cancel</button>
+      <h2 id="editTitle">Add book</h2>
+      <button type="submit" class="btn solid" id="editSave">Save</button>
+    </div>
+    <div class="sheetbody">
+      <div class="isbnrow">
+        <label class="grow">ISBN
+          <input id="f_isbn" name="isbn" inputmode="numeric" autocomplete="off" placeholder="978…">
+        </label>
+        <button type="button" class="btn" id="lookupBtn">Look up</button>
+        <button type="button" class="btn icon" id="editScan" aria-label="Scan barcode">
+          <svg viewBox="0 0 24 24"><path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2v14h-2zM14 5h1v14h-1zM17 5h1v14h-1zM20 5h1v14h-1z"/></svg>
+        </button>
+      </div>
+      <p id="lookupMsg" class="note"></p>
+
+      <div class="coverrow">
+        <div id="coverPreview" class="cover big"></div>
+        <div class="coverbtns">
+          <label class="btn">Take photo<input id="coverCam" type="file" accept="image/*" capture="environment" hidden></label>
+          <label class="btn">Choose image<input id="coverPick" type="file" accept="image/*" hidden></label>
+          <button type="button" class="btn ghost" id="coverRemove">Remove cover</button>
+        </div>
+      </div>
+
+      <label>Title <input id="f_title" name="title" required></label>
+      <label>Subtitle <input id="f_subtitle" name="subtitle"></label>
+      <label>Author(s) <input id="f_authors" name="authors" placeholder="Separate with commas"></label>
+      <div class="two">
+        <label>Publisher <input id="f_publisher" name="publisher"></label>
+        <label>Year <input id="f_year" name="year" inputmode="numeric"></label>
+      </div>
+      <div class="two">
+        <label>Pages <input id="f_pages" name="pages" inputmode="numeric"></label>
+        <label>Language <input id="f_language" name="language"></label>
+      </div>
+      <div class="two">
+        <label>Status
+          <select id="f_status" name="status">
+            <option value="unread">Unread</option>
+            <option value="reading">Reading</option>
+            <option value="read">Read</option>
+            <option value="lent">Lent out</option>
+            <option value="wishlist">Wishlist</option>
+          </select>
+        </label>
+        <label>Rating
+          <select id="f_rating" name="rating">
+            <option value="0">None</option><option value="1">★</option><option value="2">★★</option>
+            <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
+          </select>
+        </label>
+      </div>
+      <label id="lentRow">Lent to <input id="f_lentTo" name="lentTo" placeholder="Name and date"></label>
+      <div class="two">
+        <label>Shelf / location <input id="f_shelf" name="shelf" list="shelfList" placeholder="Living room, shelf 2"></label>
+        <label>Copies <input id="f_copies" name="copies" inputmode="numeric" value="1"></label>
+      </div>
+      <datalist id="shelfList"></datalist>
+      <label>Tags <input id="f_tags" name="tags" placeholder="fiction, signed, gift"></label>
+      <label>Description <textarea id="f_description" name="description" rows="4"></textarea></label>
+      <label>My notes <textarea id="f_notes" name="notes" rows="3"></textarea></label>
+      <button type="button" class="btn danger" id="deleteBtn" hidden>Delete this book</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Detail -->
+<dialog id="detailDlg" class="sheet">
+  <div class="sheethead">
+    <button type="button" class="btn ghost" id="detailClose">Close</button>
+    <h2>Book</h2>
+    <button type="button" class="btn solid" id="detailEdit">Edit</button>
+  </div>
+  <div class="sheetbody" id="detailBody"></div>
+</dialog>
+
+<!-- Settings / backup -->
+<dialog id="setDlg" class="sheet">
+  <div class="sheethead">
+    <span></span>
+    <h2>Backup &amp; settings</h2>
+    <button type="button" class="btn solid" id="setClose">Done</button>
+  </div>
+  <div class="sheetbody">
+    <p id="storageInfo" class="note"></p>
+    <h3>Backup</h3>
+    <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
+    <div class="stack-btns">
+      <button class="btn solid" id="exportJson">Save full backup (with covers)</button>
+      <button class="btn" id="exportCsv">Export spreadsheet (CSV)</button>
+      <label class="btn">Restore from backup<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+    </div>
+    <h3>Book lookup</h3>
+    <p class="note">Barcode lookups use Open Library and Google Books, both free. If Google Books says its daily limit is reached, paste a free Google Books API key here (optional).</p>
+    <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Optional"></label>
+    <h3>Danger zone</h3>
+    <button class="btn danger" id="wipeBtn">Delete all books on this device</button>
+    <p class="note small">Bookshelf v1 · works offline · no account, no server.</p>
+  </div>
+</dialog>
+
+<!-- Confirm -->
+<dialog id="confirmDlg" class="mini">
+  <p id="confirmText"></p>
+  <div class="row end">
+    <button class="btn ghost" value="no" id="confirmNo">Cancel</button>
+    <button class="btn danger" value="yes" id="confirmYes">Yes</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
