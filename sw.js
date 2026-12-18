@@ -1,5 +1,5 @@
 // Caches the app so it opens instantly and works offline. Bump VERSION when files change.
-const VERSION = 'bookshelf-v3';
+const VERSION = 'bookshelf-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'vendor/barcode-detector.js', 'vendor/zxing_reader.wasm',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {

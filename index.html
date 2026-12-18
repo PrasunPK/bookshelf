@@ -1,80 +1,198 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bookshelf</title>
 <meta name="description" content="A private, offline catalog of your physical books. Scan a barcode, snap a cover, search instantly.">
-<meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0c0c0e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#12111c" id="themeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Bookshelf">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=JSON.parse(t)}catch{}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Cormorant+Garamond:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></symbol>
+    <symbol id="i-unread" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5v13"/></symbol>
+    <symbol id="i-reading" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-6-4-6 4z"/><path d="M9.5 8h5"/></symbol>
+    <symbol id="i-read" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.8 2.8L16.2 9.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-lent" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.6 3.2-5.5 6.5-5.5s6 1.9 6.5 5.5"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-8.6-9.6C2.6 7 4.8 4.5 7.6 4.5c1.8 0 3.3 1 4.4 2.6 1.1-1.6 2.6-2.6 4.4-2.6 2.8 0 5 2.5 4.2 5.9C19.5 15.4 12 20 12 20z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.5 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.5z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 6v12M7 6v12M10.5 6v12M13 6v12M16.5 6v12M20 6v12" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.7-4 3.7-6 7.5-6s6.8 2 7.5 6"/></symbol>
+    <linearGradient id="g-violet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#5b3fe0"/></linearGradient>
+    <linearGradient id="g-page" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3d6"/><stop offset="1" stop-color="#f0c98a"/></linearGradient>
+    <symbol id="logo" viewBox="0 0 64 56">
+      <path d="M32 12C25 6 14 4 4 6v40c10-2 21 0 28 6 7-6 18-8 28-6V6C50 4 39 6 32 12z" fill="url(#g-violet)"/>
+      <path d="M32 14c-5-5-13-6.5-21-5.5v33c8-.8 15.5.5 21 5z" fill="url(#g-page)"/>
+      <path d="M32 14c5-5 13-6.5 21-5.5v33c-8-.8-15.5.5-21 5z" fill="url(#g-page)"/>
+      <path d="M32 14v32.5" stroke="#5b3fe0" stroke-width="1.6"/>
+      <path d="M15 16c4-.4 8 .3 12 2.5M15 22c4-.4 8 .3 12 2.5M37 18.5c4-2.2 8-2.9 12-2.5M37 24.5c4-2.2 8-2.9 12-2.5" stroke="#d9a75e" stroke-width="1.3" fill="none" stroke-linecap="round" opacity=".7"/>
+    </symbol>
+  </defs>
+</svg>
 
-<header class="top">
-  <div class="brand">
-    <div>
-      <p class="eyebrow" id="count">Your collection</p>
+<div class="app">
+  <aside class="side" aria-label="Library sections">
+    <div class="logo">
+      <svg class="logomark"><use href="#logo"/></svg>
       <h1>Bookshelf</h1>
+      <p>Read • Organize • Enjoy</p>
     </div>
-    <button id="viewToggle" class="icon" aria-label="Switch grid or list view" title="Grid / list"></button>
-  </div>
-  <div class="searchrow">
-    <svg class="sicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 0 1 5.2 10.4l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1 1 10.5 4zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>
-    <input id="q" type="search" placeholder="Search title, author, ISBN, tag" autocomplete="off" enterkeyhint="search" aria-label="Search books">
-  </div>
-  <div class="chips" id="chips"></div>
-  <div class="sortrow">
-    <label><span>Sort</span>
-      <select id="sort">
-        <option value="added">Recently added</option>
-        <option value="title">Title A–Z</option>
-        <option value="author">Author A–Z</option>
-        <option value="year">Year published</option>
-        <option value="rating">Rating</option>
-      </select>
-    </label>
-    <label><span>Shelf</span>
-      <select id="shelfFilter"><option value="">All shelves</option></select>
-    </label>
-  </div>
-</header>
+    <nav class="sidenav" id="sidenav"></nav>
+    <hr>
+    <nav class="sidenav">
+      <button class="snav" id="sideSettings"><svg class="i"><use href="#i-gear"/></svg><span>Settings</span></button>
+      <button class="snav" id="sideAbout"><svg class="i"><use href="#i-info"/></svg><span>About</span></button>
+    </nav>
+    <svg class="side-art" viewBox="0 0 240 230" aria-hidden="true">
+      <defs>
+        <radialGradient id="g-lamp" cx=".2" cy=".75" r=".8"><stop offset="0" stop-color="#ffb35c" stop-opacity=".55"/><stop offset=".55" stop-color="#ff8a3d" stop-opacity=".12"/><stop offset="1" stop-color="#ff8a3d" stop-opacity="0"/></radialGradient>
+      </defs>
+      <rect width="240" height="230" fill="url(#g-lamp)"/>
+      <rect x="0" y="168" width="240" height="14" rx="2" fill="#6b4a2f"/>
+      <rect x="0" y="182" width="240" height="48" fill="#3a2a22"/>
+      <rect x="10" y="190" width="90" height="34" rx="3" fill="none" stroke="#5a4033"/>
+      <rect x="2" y="152" width="96" height="16" rx="2" fill="#2d3550"/>
+      <rect x="6" y="138" width="88" height="14" rx="2" fill="#c9773f"/>
+      <rect x="20" y="92" width="16" height="46" rx="2" fill="#e8a25c"/>
+      <rect x="37" y="96" width="14" height="42" rx="2" fill="#f2d3a0"/>
+      <rect x="52" y="90" width="15" height="48" rx="2" fill="#b5653a"/>
+      <rect x="68" y="98" width="12" height="40" rx="2" fill="#7d5bd6"/>
+      <path d="M150 168l6-46h48l6 46z" fill="#e9dfcf"/>
+      <path d="M150 168l6-46h48l6 46z" fill="#000" opacity=".08"/>
+      <path d="M180 124c-2-22-14-40-34-48 14 14 20 30 22 48zM180 124c0-26 8-46 26-58-8 18-12 36-14 58zM180 124c4-16 14-28 32-32-12 10-20 20-24 32zM180 124c-6-14-18-22-36-22 14 6 24 12 30 22z" fill="#4e8a3c"/>
+      <path d="M180 124c0-26 8-46 26-58" stroke="#2f5d27" stroke-width="1.5" fill="none"/>
+    </svg>
+  </aside>
 
-<main id="list" class="grid" aria-live="polite"></main>
-<div id="empty" class="empty" hidden>
-  <p class="big">Your shelf is empty.</p>
-  <p>Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.</p>
+  <div class="mainwrap">
+    <header class="top">
+      <div class="mbrand">
+        <svg class="logomark"><use href="#logo"/></svg>
+        <div>
+          <h1>Bookshelf</h1>
+          <p id="count">Read • Organize • Enjoy</p>
+        </div>
+      </div>
+      <div class="searchrow">
+        <label class="search">
+          <svg class="i"><use href="#i-search"/></svg>
+          <input id="q" type="search" placeholder="Search title, author, ISBN, tag..." autocomplete="off" enterkeyhint="search" aria-label="Search books">
+        </label>
+        <button id="themeToggle" class="round" aria-label="Switch light or dark theme"><svg class="i"><use href="#i-sun"/></svg></button>
+        <button id="avatar" class="avatar" aria-label="Your settings and backup">P</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="sortrow">
+        <button id="viewToggle" class="round small" aria-label="Switch grid or list view" title="Grid / list"></button>
+        <span class="spacer"></span>
+        <label class="pick"><span>Sort:</span>
+          <span class="selwrap"><select id="sort">
+            <option value="added">Recently added</option>
+            <option value="title">Title A–Z</option>
+            <option value="author">Author A–Z</option>
+            <option value="year">Year published</option>
+            <option value="rating">Rating</option>
+          </select><svg class="i"><use href="#i-chev"/></svg></span>
+        </label>
+        <label class="pick"><span>Shelf:</span>
+          <span class="selwrap"><select id="shelfFilter"><option value="">All shelves</option></select><svg class="i"><use href="#i-chev"/></svg></span>
+        </label>
+      </div>
+    </header>
+
+    <main id="list" class="grid" aria-live="polite"></main>
+
+    <section id="empty" class="empty" hidden>
+      <svg class="hero" viewBox="0 0 640 300" role="img" aria-label="An open book glowing on a desk, with a plant, a mug and a stack of books">
+        <defs>
+          <radialGradient id="g-glow" cx=".5" cy=".55" r=".5"><stop offset="0" stop-color="#ffc56b" stop-opacity=".75"/><stop offset=".45" stop-color="#ff9e45" stop-opacity=".18"/><stop offset="1" stop-color="#ff9e45" stop-opacity="0"/></radialGradient>
+          <linearGradient id="g-pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6e3"/><stop offset="1" stop-color="#f1cf98"/></linearGradient>
+          <linearGradient id="g-pot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d9cdb9"/><stop offset="1" stop-color="#a99a85"/></linearGradient>
+          <radialGradient id="g-floor" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffb35c" stop-opacity=".22"/><stop offset="1" stop-color="#ffb35c" stop-opacity="0"/></radialGradient>
+        </defs>
+        <path class="blob" d="M120 250c-40-10-50-70-10-100 30-22 60-10 90-30 40-26 60-80 140-80 70 0 90 50 130 60 40 10 90 0 110 40 22 44-10 100-60 110z"/>
+        <ellipse cx="330" cy="262" rx="240" ry="26" fill="url(#g-floor)"/>
+        <ellipse cx="335" cy="170" rx="190" ry="130" fill="url(#g-glow)"/>
+        <!-- plant -->
+        <path d="M172 205l-8-60h62l-8 60z" fill="url(#g-pot)"/>
+        <path d="M195 147c-6-30-24-50-56-54 22 14 34 32 40 54zM195 147c2-36 22-62 54-70-20 18-32 42-38 70zM195 147c-14-12-34-16-58-6 22 0 40 4 54 12zM195 147c12-18 30-26 54-22-20 4-36 12-48 24z" fill="#4f8f3d"/>
+        <path d="M195 147c-6-30-24-50-56-54M195 147c2-36 22-62 54-70" stroke="#2e5e26" stroke-width="2" fill="none"/>
+        <!-- mug --><g transform="translate(-34 8)">
+        <path d="M128 204v-48c0-4 3-6 7-6h44c4 0 7 2 7 6v48c0 8-6 12-14 12h-30c-8 0-14-4-14-12z" fill="#2b2d4a"/>
+        <path d="M128 166c-16 0-20 8-20 16s6 16 20 14" stroke="#2b2d4a" stroke-width="7" fill="none"/>
+        <ellipse cx="157" cy="152" rx="29" ry="5" fill="#1b1c33"/>
+        <svg x="143" y="168" width="28" height="24"><use href="#logo"/></svg>
+        </g><!-- open book -->
+        <path d="M335 250c-40-14-90-18-140-12l12-80c46-6 92 0 128 16z" fill="#2f2a5a"/>
+        <path d="M335 250c40-14 90-18 140-12l-12-80c-46-6-92 0-128 16z" fill="#2f2a5a"/>
+        <path d="M335 240c-38-16-84-20-128-16l14-74c42-4 84 4 114 22z" fill="url(#g-pg)"/>
+        <path d="M335 240c38-16 84-20 128-16l-14-74c-42-4-84 4-114 22z" fill="url(#g-pg)"/>
+        <path d="M335 172v68" stroke="#d9a75e" stroke-width="2"/>
+        <path d="M235 170c30-3 60 2 86 14M232 186c30-3 60 2 86 14M229 202c30-3 60 2 86 14M436 170c-30-3-60 2-86 14M439 186c-30-3-60 2-86 14M442 202c-30-3-60 2-86 14" stroke="#e2b877" stroke-width="2" fill="none" opacity=".6"/>
+        <path d="M335 250c-40-14-90-18-140-12l2 6c48-5 98-1 138 12 40-13 90-17 138-12l2-6c-50-6-100-2-140 12z" fill="#5b3fe0"/>
+        <!-- books stack -->
+        <rect x="498" y="226" width="118" height="22" rx="3" fill="#2b2a54"/><rect x="498" y="226" width="12" height="22" fill="#7d5bd6"/>
+        <rect x="506" y="204" width="104" height="22" rx="3" fill="#6d4bd2"/><rect x="590" y="204" width="20" height="22" fill="#e9dcc4"/>
+        <rect x="500" y="182" width="108" height="22" rx="3" fill="#8a4b2f"/><rect x="586" y="182" width="22" height="22" fill="#e9dcc4"/>
+        <rect x="508" y="162" width="96" height="20" rx="3" fill="#d9a46a"/><rect x="582" y="162" width="22" height="20" fill="#f6ead2"/>
+        <rect x="502" y="142" width="104" height="20" rx="3" fill="#3a5a8c"/><rect x="584" y="142" width="22" height="20" fill="#e9dcc4"/>
+        <!-- sparkles -->
+        <g class="spark" fill="#ffd27a">
+          <path d="M335 40l4 14 14 4-14 4-4 14-4-14-14-4 14-4z"/>
+          <path d="M282 96l2.5 8 8 2.5-8 2.5-2.5 8-2.5-8-8-2.5 8-2.5z"/>
+          <path d="M402 98l2.5 8 8 2.5-8 2.5-2.5 8-2.5-8-8-2.5 8-2.5z"/>
+          <path d="M360 120l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+          <path d="M305 136l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+          <circle cx="320" cy="110" r="2"/><circle cx="350" cy="95" r="1.6"/><circle cx="375" cy="140" r="2"/><circle cx="298" cy="160" r="1.6"/><circle cx="372" cy="70" r="1.4"/><circle cx="290" cy="70" r="1.4"/><circle cx="420" cy="130" r="1.6"/><circle cx="250" cy="120" r="1.2"/>
+        </g>
+      </svg>
+      <h2>Your shelf is <em>empty.</em></h2>
+      <p>Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.</p>
+      <div class="cta">
+        <span class="flick" aria-hidden="true"></span>
+        <button class="btn violet" id="emptyScan"><svg class="i"><use href="#i-scan"/></svg>Scan</button>
+        <button class="btn outline" id="emptyAdd"><svg class="i"><use href="#i-plus"/></svg>Add</button>
+      </div>
+    </section>
+  </div>
 </div>
 
-<nav class="bottom">
-  <button id="navSettings" class="navbtn" aria-label="Backup and settings">
-    <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7zm7.4-2.5a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5z"/></svg>
-    <span>Backup</span>
-  </button>
-  <button id="navScan" class="navbtn primary" aria-label="Scan a barcode">
-    <svg viewBox="0 0 24 24"><path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2v14h-2zM14 5h1v14h-1zM17 5h1v14h-1zM20 5h1v14h-1z"/></svg>
-    <span>Scan</span>
-  </button>
-  <button id="navAdd" class="navbtn" aria-label="Add a book by hand">
-    <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
-    <span>Add</span>
-  </button>
+<svg class="wave" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true">
+  <defs><linearGradient id="g-wave" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a2a8a" stop-opacity=".35"/><stop offset="1" stop-color="#5b3fe0" stop-opacity=".55"/></linearGradient></defs>
+  <path d="M0 120C240 60 480 150 760 120S1200 20 1440 40V160H0z" fill="url(#g-wave)"/>
+</svg>
+
+<nav class="bottom" id="bottomNav">
+  <button id="navSettings" class="navbtn" aria-label="Backup and settings"><svg class="i"><use href="#i-gear"/></svg></button>
+  <button id="navScan" class="navbtn primary" aria-label="Scan a barcode"><svg class="i"><use href="#i-scan"/></svg><span>Scan</span></button>
+  <button id="navAdd" class="navbtn" aria-label="Add a book by hand"><svg class="i"><use href="#i-plus"/></svg></button>
 </nav>
 
 <!-- Scanner -->
-<dialog id="scanDlg" class="sheet full">
+<div id="scanDlg" class="scanner" hidden role="dialog" aria-modal="true" aria-label="Scan a barcode">
   <div class="scanwrap">
-    <video id="video" playsinline muted></video>
+    <video id="video" playsinline muted autoplay></video>
     <div class="reticle"><i></i></div>
     <p id="scanMsg" class="scanmsg">Point the camera at the barcode on the back cover</p>
     <div class="scanbar">
@@ -83,7 +201,7 @@
       <button id="scanManual" class="btn ghost light">Type ISBN</button>
     </div>
   </div>
-</dialog>
+</div>
 
 <!-- Add / edit form -->
 <dialog id="editDlg" class="sheet">
@@ -175,6 +293,8 @@
   </div>
   <div class="sheetbody">
     <p id="storageInfo" class="note"></p>
+    <h3>You</h3>
+    <label>Your name (shows as the initial in the top corner) <input id="userName" autocomplete="given-name" placeholder="Optional"></label>
     <h3>Backup</h3>
     <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
     <div class="stack-btns">
@@ -188,6 +308,18 @@
     <h3>Danger zone</h3>
     <button class="btn danger" id="wipeBtn">Delete all books on this device</button>
     <p class="note small">Bookshelf v1 · works offline · no account, no server.</p>
+  </div>
+</dialog>
+
+<!-- About -->
+<dialog id="aboutDlg" class="sheet">
+  <div class="sheethead"><span></span><h2>About</h2><button type="button" class="btn solid" id="aboutClose">Done</button></div>
+  <div class="sheetbody about">
+    <svg class="logomark big"><use href="#logo"/></svg>
+    <h3 class="serif">Bookshelf</h3>
+    <p>A private catalog of the books on your shelves. Scan a barcode or snap a cover, and find any book in a second.</p>
+    <p class="note">Everything stays on this device: no account, no server, no cost. Book details come from Open Library and Google Books. Barcode reading uses ZXing.</p>
+    <p class="note small">Tip: add it to your Home Screen from the Share menu to use it like an app, even offline.</p>
   </div>
 </dialog>
 

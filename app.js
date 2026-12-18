@@ -94,8 +94,9 @@ function coverHTML(b) {
 function render() {
   const list = $('list'), items = filtered();
   list.className = ui.view;
-  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''} in your collection` : 'Your collection';
+  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''} on your shelf` : 'Read • Organize • Enjoy';
   $('empty').hidden = books.length > 0;
+  document.body.classList.toggle('is-empty', !books.length);
   const slice = items.slice(0, shown);
   list.innerHTML = slice.map(b => `
     <button class="book" data-id="${esc(b.id)}">
@@ -111,17 +112,31 @@ function render() {
   renderChips();
 }
 
+const ICON = { '': 'grid', unread: 'unread', reading: 'reading', read: 'check', lent: 'lent', wishlist: 'heart' };
+const SIDE_ICON = { ...ICON, '': 'grid', read: 'read' };
+const ico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 function renderChips() {
   const counts = {}; books.forEach(b => counts[b.status] = (counts[b.status] || 0) + 1);
   $('chips').innerHTML = STATUSES.map(([k, l]) =>
-    `<button class="chip" data-status="${k}" aria-pressed="${ui.status === k}">${l}${k ? ` ${counts[k] || 0}` : ''}</button>`).join('');
+    `<button class="chip" data-status="${k}" aria-pressed="${ui.status === k}">${k ? ico(ICON[k]) : ''}${l}${k ? ` <span class="n">${counts[k] || 0}</span>` : ''}</button>`).join('');
+  $('sidenav').innerHTML = STATUSES.map(([k, l]) =>
+    `<button class="snav" data-status="${k}" aria-pressed="${ui.status === k}">${ico(SIDE_ICON[k])}<span>${k ? l : 'All Books'}</span><b class="cnt">${k ? counts[k] || 0 : books.length}</b></button>`).join('');
   const shelves = [...new Set(books.map(b => b.shelf).filter(Boolean))].sort();
   const sf = $('shelfFilter');
   sf.innerHTML = `<option value="">All shelves</option>` + shelves.map(s => `<option ${s === ui.shelf ? 'selected' : ''}>${esc(s)}</option>`).join('');
   $('shelfList').innerHTML = shelves.map(s => `<option value="${esc(s)}">`).join('');
-  $('viewToggle').innerHTML = ui.view === 'grid'
-    ? '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zM4 11h16v2H4zM4 17h16v2H4z"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>';
+  $('viewToggle').innerHTML = ico(ui.view === 'grid' ? 'list' : 'grid');
+}
+
+/* ---------- Theme + profile ---------- */
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('themeToggle').innerHTML = ico(t === 'dark' ? 'sun' : 'moon');
+  $('themeColor').content = t === 'dark' ? '#12111c' : '#f6f4fb';
+}
+function applyName() {
+  const n = ls.get('name', '').trim();
+  $('avatar').innerHTML = n ? esc(n[0].toUpperCase()) : ico('user');
 }
 
 /* ---------- Toast / confirm ---------- */
@@ -402,7 +417,7 @@ async function openScanner(cb) {
   onCode = cb;
   const msg = $('scanMsg'), video = $('video');
   msg.textContent = 'Starting camera…';
-  $('scanDlg').showModal();
+  $('scanDlg').hidden = false; document.body.classList.add('noscroll');
   if (!navigator.mediaDevices?.getUserMedia) { msg.textContent = 'Camera needs the https:// link of the app. Use “From photo” or “Type ISBN”.'; return; }
   scanning = true;
   try {
@@ -441,7 +456,7 @@ function stopScanner() {
   scanning = false; clearTimeout(hintT);
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('video').srcObject = null;
-  if ($('scanDlg').open) $('scanDlg').close();
+  $('scanDlg').hidden = true; document.body.classList.remove('noscroll');
 }
 function gotCode(code) {
   code = String(code).replace(/\D/g, '');
@@ -556,7 +571,7 @@ async function updateStorageInfo() {
 /* ---------- Events ---------- */
 let qT;
 $('q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { ui.q = e.target.value; shown = PAGE; render(); }, 60); });
-$('chips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (!c) return; ui.status = c.dataset.status; shown = PAGE; render(); });
+for (const id of ['chips', 'sidenav']) $(id).addEventListener('click', e => { const c = e.target.closest('[data-status]'); if (!c) return; ui.status = c.dataset.status; shown = PAGE; render(); });
 $('sort').value = ui.sort;
 $('sort').addEventListener('change', e => { ui.sort = e.target.value; ls.set('sort', ui.sort); render(); });
 $('shelfFilter').addEventListener('change', e => { ui.shelf = e.target.value; shown = PAGE; render(); });
@@ -568,10 +583,17 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-$('navSettings').addEventListener('click', () => { $('gkey').value = ls.get('gkey', ''); updateStorageInfo(); $('setDlg').showModal(); });
+const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
+$('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
+$('aboutClose').addEventListener('click', () => $('aboutDlg').close());
+$('emptyScan').addEventListener('click', () => openScanner(handleScanned));
+$('emptyAdd').addEventListener('click', () => openEdit());
+$('userName').addEventListener('input', e => { ls.set('name', e.target.value); applyName(); });
+$('themeToggle').addEventListener('click', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; ls.set('theme', t); applyTheme(t); });
 
 $('scanClose').addEventListener('click', stopScanner);
-$('scanDlg').addEventListener('cancel', stopScanner);
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('scanDlg').hidden) stopScanner(); });
 $('scanFile').addEventListener('change', e => { scanFromPhoto(e.target.files[0]); e.target.value = ''; });
 $('scanManual').addEventListener('click', () => {
   stopScanner();
@@ -614,12 +636,13 @@ $('wipeBtn').addEventListener('click', async () => {
   await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = []; render(); updateStorageInfo(); toast('All books deleted');
 });
 // Close sheets by tapping the dimmed backdrop.
-for (const id of ['detailDlg', 'setDlg']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+for (const id of ['detailDlg', 'setDlg', 'aboutDlg']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 /* ---------- Boot ---------- */
 (async () => {
   try { books = (await db.all()).map(indexBook); }
   catch (e) { toast('Storage is unavailable in this browser mode (private browsing?)', 6000); }
+  applyTheme(document.documentElement.dataset.theme || 'dark'); applyName();
   render();
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
