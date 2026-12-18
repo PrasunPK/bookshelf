@@ -325,23 +325,11 @@ async function fromGoogle(isbn) {
     coverUrl: img ? img.replace(/^http:/, 'https:').replace('&edge=curl', '') : ''
   };
 }
-// Web lookup helper (our free Cloudflare Worker): searches bookshop sites for books the databases lack.
-const lookupUrl = () => (window.BOOKSHELF_CONFIG?.lookupUrl || '').replace(/\/+$/, '');
-async function fromWeb(isbn) {
-  if (!lookupUrl()) return null;
-  const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 25000, { cache: 'no-store' });
-  if (!d || !d.title) return null;
-  // older helper version: Latin title + Bengali altTitle
-  if (d.altTitle && !d.latinTitle && /[\u0900-\u0DFF]/.test(d.altTitle)) { d.latinTitle = d.title; d.title = d.altTitle; }
-  return { title: d.title, subtitle: d.subtitle || '', authors: d.authors || [], publisher: d.publisher || '', pages: d.pages || '',
-    latinTitle: d.latinTitle || '', latinAuthors: d.latinAuthors || [],
-    coverUrl: d.image ? `${lookupUrl()}/img?u=${encodeURIComponent(d.image)}` : '', source: d.source || '' };
-}
 async function lookup(isbn) {
   lookupNote = '';
-  const [ol, gb, wb] = await Promise.allSettled([fromOpenLibrary(isbn), fromGoogle(isbn), fromWeb(isbn)]);
-  const a = ol.value || {}, g = gb.value || {}, w = wb.value || {};
-  if (!ol.value && !gb.value && !wb.value) return null;
+  const [ol, gb] = await Promise.allSettled([fromOpenLibrary(isbn), fromGoogle(isbn)]);
+  const a = ol.value || {}, g = gb.value || {}, w = {};
+  if (!ol.value && !gb.value) return null;
   const has = v => v && (!Array.isArray(v) || v.length);
   const pick = k => has(a[k]) ? a[k] : has(g[k]) ? g[k] : w[k];
   const r = {
@@ -349,10 +337,9 @@ async function lookup(isbn) {
     publisher: pick('publisher'), year: pick('year'), pages: pick('pages'), language: g.language || a.language,
     categories: pick('categories') || [],
     description: (g.description || '').length > (a.description || '').length ? g.description : a.description,
-    source: w.source && !ol.value && !gb.value ? w.source : '',
-    coverCandidates: [a.coverUrl, g.coverUrl, w.coverUrl, `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`].filter(Boolean)
+    coverCandidates: [a.coverUrl, g.coverUrl, `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`].filter(Boolean)
   };
-  return nativeScript(r, w);
+  return nativeScript(r);
 }
 // Indian-language books: keep title and authors in the book's own script, with an English-letter copy for search.
 const marked = s => /[\u0300-\u036f]/.test(String(s || '').normalize('NFD').replace(/[^A-Za-z\u0300-\u036f]/g, ''));
@@ -425,6 +412,7 @@ function openEdit(b = null, preset = {}) {
 }
 function updateLentRow() { $('lentRow').hidden = $('f_status').value !== 'lent'; }
 function updateCoverPreview() {
+  coverReadBtn();
   let src = '';
   if (draftCover instanceof Blob) src = URL.createObjectURL(draftCover);
   else if (draftCover === undefined && editing.cover instanceof Blob) src = coverURL(editing);
@@ -435,6 +423,61 @@ function updateCoverPreview() {
 async function setCoverFile(file) {
   if (!file) return;
   draftCover = await shrink(file); updateCoverPreview();
+  if (aiKey() && !$('f_title').value.trim()) readCover(false);
+}
+
+/* ---------- Read details from a cover photo (Gemini, free tier) ---------- */
+// Works for any book, including Bengali ones no database knows: the photo itself is the source.
+const aiKey = () => (ls.get('aikey', '') || window.BOOKSHELF_CONFIG?.geminiKey || '').trim();
+const AI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const COVER_PROMPT = `This is a photo of a book's cover (front or back). Read the book's details exactly as printed.
+Keep every name in its original script (for a Bengali book, write Bengali letters); never translate.
+title_latin and authors_latin: the usual English spelling of the title and authors (e.g. "Taranath Tantrik Samagra", "Bibhutibhushan Bandyopadhyay").
+language: ISO 639-1 code of the book's language. isbn: digits only, if printed. Leave anything you cannot see empty; do not guess.`;
+const COVER_SCHEMA = { type: 'OBJECT', properties: {
+  title: { type: 'STRING' }, subtitle: { type: 'STRING' }, authors: { type: 'ARRAY', items: { type: 'STRING' } },
+  publisher: { type: 'STRING' }, year: { type: 'STRING' }, language: { type: 'STRING' }, isbn: { type: 'STRING' },
+  title_latin: { type: 'STRING' }, authors_latin: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['title'] };
+const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
+async function askCover(blob) {
+  const img = await shrink(blob, 1400, 0.85);
+  const body = JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToB64(img) } }, { text: COVER_PROMPT }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: COVER_SCHEMA, temperature: 0 } });
+  let last = '';
+  for (const m of AI_MODELS) {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), 45000);
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(aiKey())}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: c.signal });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { last = j.error?.message || 'HTTP ' + r.status; if ([404, 429, 500, 503].includes(r.status)) continue; throw new Error(last); }
+      const txt = j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      return JSON.parse(txt);
+    } finally { clearTimeout(t); }
+  }
+  throw new Error(last || 'no model answered');
+}
+function coverReadBtn() { $('coverRead').hidden = !(aiKey() && (draftCover instanceof Blob || (draftCover === undefined && editing?.cover instanceof Blob))); }
+async function readCover(overwrite) {
+  const blob = draftCover instanceof Blob ? draftCover : editing?.cover;
+  if (!(blob instanceof Blob) || !aiKey()) return;
+  if (!navigator.onLine) { $('lookupMsg').textContent = 'You are offline, so the cover can’t be read now.'; return; }
+  $('coverRead').disabled = true; $('lookupMsg').textContent = 'Reading the cover…';
+  try {
+    const d = await askCover(blob);
+    if (!d || !d.title) { $('lookupMsg').textContent = 'Couldn’t read a title from that photo. Try a sharper, straight-on shot of the front cover.'; return; }
+    const r = nativeScript({ title: d.title, subtitle: d.subtitle, authors: d.authors || [], publisher: d.publisher, language: d.language });
+    const put = (k, v) => { if (v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (overwrite || !$('f_' + k).value.trim()) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
+    ['title', 'subtitle', 'authors', 'publisher', 'language'].forEach(k => put(k, r[k]));
+    put('year', (String(d.year || '').match(/\d{4}/) || [])[0]);
+    const isbn = String(d.isbn || '').replace(/\D/g, ''); if (/^(\d{10}|\d{13})$/.test(isbn)) put('isbn', toIsbn13(isbn));
+    if (INDIC_RE.test(r.title + r.authors.join(''))) editing.latin = { title: plain(d.title_latin || ''), authors: plain(d.authors_latin || []) };
+    updateCoverPreview();
+    $('lookupMsg').textContent = 'Details read from the cover photo. Check them and tap Save.';
+  } catch (e) {
+    $('lookupMsg').textContent = /API key|PERMISSION|referer|referrer/i.test(e.message)
+      ? 'The cover reader’s key was refused (' + e.message + ').' : 'Couldn’t read the cover (' + e.message + '). You can fill it in by hand.';
+  } finally { $('coverRead').disabled = false; }
 }
 
 function webSearchHint(isbn) {
@@ -456,8 +499,9 @@ async function runLookup(isbnRaw) {
         ? 'Not found in Open Library. Google Books (which knows far more books, including Indian titles) needs a free API key: add it under Settings › Book lookup, then tap Look up again.'
         : lookupNote === 'badkey'
         ? 'Google Books refused the request. Check the API key under Settings › Book lookup (Books API enabled, website restriction includes this site).'
+        : aiKey() ? 'Not in the book databases. Tap “Take photo” and snap the front cover: the title, author and publisher will be read from it.'
         : 'No match in the free book databases.';
-      webSearchHint(isbn);
+      if (!aiKey()) webSearchHint(isbn);
       return;
     }
     const set = (k, v) => { v = PLAIN_FIELDS.includes(k) ? plain(v) : v; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
@@ -470,7 +514,7 @@ async function runLookup(isbnRaw) {
       if (c.blob) draftCover = c.blob; else { draftCoverUrl = c.url; }
       updateCoverPreview();
     }
-    $('lookupMsg').textContent = r.source ? 'Details filled in from a bookshop listing found on the web. Check them and tap Save.' : 'Details filled in. Check them and tap Save.';
+    $('lookupMsg').textContent = 'Details filled in. Check them and tap Save.';
   } catch (e) {
     $('lookupMsg').textContent = 'Lookup failed (' + e.message + '). You can fill it in by hand.';
   } finally { $('lookupBtn').disabled = false; }
@@ -906,7 +950,7 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('aikey').value = ls.get('aikey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 $('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
@@ -959,6 +1003,8 @@ $('detailBody').addEventListener('click', e => {
 
 $('setClose').addEventListener('click', () => $('setDlg').close());
 $('gkey').addEventListener('change', e => ls.set('gkey', e.target.value.trim()));
+$('aikey').addEventListener('change', e => ls.set('aikey', e.target.value.trim()));
+$('coverRead').addEventListener('click', () => readCover(true));
 $('exportJson').addEventListener('click', exportJson);
 $('exportCsv').addEventListener('click', exportCsv);
 $('importFile').addEventListener('change', e => { importJson(e.target.files[0]); e.target.value = ''; });
