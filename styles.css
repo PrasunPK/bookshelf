@@ -276,3 +276,7 @@ textarea{resize:vertical}
 .adv summary{cursor:pointer;margin-bottom:10px}
 .avatar{position:relative}
 .avatar.synced::after{content:"";position:absolute;right:1px;bottom:1px;width:12px;height:12px;border-radius:50%;background:#3ddc97;border:2px solid var(--bg)}
+.avatar.pending::after{content:"";position:absolute;right:1px;bottom:1px;width:12px;height:12px;border-radius:50%;background:var(--gold);border:2px solid var(--bg)}
+.syncbanner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 16px 0;padding:10px 10px 10px 16px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:14px}
+.syncbanner .btn{min-height:38px;border-radius:999px;flex:none}
+@media(min-width:900px){.syncbanner{margin:8px 0 0}}

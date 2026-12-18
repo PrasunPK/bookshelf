@@ -552,7 +552,7 @@ function handleScanned(code) {
 const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'application/vnd.google-apps.folder';
-const sync = { token: null, exp: 0, busy: false, again: false, timer: null, client: null };
+const sync = { token: null, exp: 0, busy: false, again: false, timer: null, retry: null, delay: 0, gen: 0, client: null };
 const clientId = () => (ls.get('gclient', '') || window.BOOKSHELF_CONFIG?.googleClientId || '').trim();
 const tombs = () => ls.get('tombstones', {});
 function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
@@ -564,7 +564,11 @@ function syncStatus(text) {
   const on = ls.get('driveOn', false);
   $('syncState').textContent = on ? (ls.get('syncStatus', '') || 'Connected') : 'Not connected. Your books are only on this device.';
   $('syncConnect').hidden = on; $('syncNow').hidden = !on; $('syncOff').hidden = !on;
-  $('avatar').classList.toggle('synced', on);
+  const pending = on && ls.get('syncPending', false);
+  $('avatar').classList.toggle('synced', on && !pending);
+  $('avatar').classList.toggle('pending', pending);
+  const needSignIn = on && pending && !(sync.token && sync.exp > Date.now() + 60000);
+  $('syncBanner').hidden = !(needSignIn && navigator.onLine);
 }
 async function getToken(interactive) {
   if (sync.token && sync.exp > Date.now() + 60000) return sync.token;
@@ -625,7 +629,9 @@ async function runSync(interactive = false) {
   if (!ls.get('driveOn', false) && !interactive) return;
   sync.busy = true; $('syncNow').disabled = true;
   try {
-    if (!(await getToken(interactive))) { syncStatus('Tap “Sync now” to sign in again.'); return; }
+    if (!navigator.onLine) { syncStatus(ls.get('syncPending', false) ? 'Offline. Changes are saved here and will sync when you are back online.' : 'Offline.'); return; }
+    if (!(await getToken(interactive))) { syncStatus('Google sign-in expired. Tap “Sync now”.'); return; }
+    const gen = sync.gen;
     ls.set('driveOn', true); syncStatus('Syncing…');
     const F = await folders();
     const files = [...await findAll(`'${F.root}' in parents and mimeType!='${FOLDER}'`), ...await findAll(`'${F.covers}' in parents`)];
@@ -669,18 +675,28 @@ async function runSync(interactive = false) {
     ls.set('tombstones', T);
     await putFile('library.json', new Blob([JSON.stringify({ app: 'bookshelf', version: 1, savedAt: Date.now(), books: out, tombstones: T })], { type: 'application/json' }), byName['library.json'], F.root);
     const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (gen === sync.gen) ls.set('syncPending', false);
+    sync.delay = 0; clearTimeout(sync.retry);
     updateStorageInfo();
     syncStatus(`Synced with Google Drive at ${when} · ${out.length} book${out.length === 1 ? '' : 's'}`);
     if (interactive || down) toast(down ? `Synced: ${down} update${down === 1 ? '' : 's'} from Drive` : 'Synced with Google Drive');
   } catch (e) {
-    syncStatus(e.auth ? 'Google sign-in expired. Tap “Sync now”.' : 'Sync failed: ' + e.message);
+    const offline = !navigator.onLine || e instanceof TypeError; // fetch() throws TypeError when the network drops
+    syncStatus(e.auth ? 'Google sign-in expired. Tap “Sync now”.' : offline ? 'Offline. Changes are saved here and will sync when you are back online.' : 'Sync failed: ' + e.message + '. Retrying…');
+    if (!e.auth) { sync.delay = Math.min(300000, (sync.delay || 15000) * 2); clearTimeout(sync.retry); sync.retry = setTimeout(() => runSync(false), sync.delay); }
     if (interactive) toast(e.message, 4000);
   } finally {
     sync.busy = false; $('syncNow').disabled = false;
     if (sync.again) { sync.again = false; runSync(false); }
   }
 }
-function scheduleSync() { if (!ls.get('driveOn', false)) return; clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 2500); }
+// Every local change marks the library as "pending" and syncs within a second. If the phone is
+// offline the change waits on the device and goes up automatically when the connection returns.
+function scheduleSync() {
+  if (!ls.get('driveOn', false)) return;
+  sync.gen++; ls.set('syncPending', true); syncStatus();
+  clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 800);
+}
 function disconnectDrive() {
   try { if (sync.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(sync.token, () => {}); } catch {}
   sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', ''); syncStatus();
@@ -825,6 +841,10 @@ $('syncNow').addEventListener('click', () => runSync(true));
 $('syncOff').addEventListener('click', disconnectDrive);
 $('gclient').addEventListener('change', e => ls.set('gclient', e.target.value.trim()));
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false); });
+addEventListener('online', () => { syncStatus(); runSync(false); });
+addEventListener('offline', () => syncStatus(ls.get('driveOn', false) ? 'Offline. Changes are saved here and will sync when you are back online.' : ''));
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 120000); // pick up changes from other devices
+$('syncBannerBtn').addEventListener('click', () => runSync(true));
 
 /* ---------- Boot ---------- */
 (async () => {
