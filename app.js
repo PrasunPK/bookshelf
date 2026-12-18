@@ -437,7 +437,8 @@ language: ISO 639-1 code of the book's language. isbn: digits only, if printed. 
 const COVER_SCHEMA = { type: 'OBJECT', properties: {
   title: { type: 'STRING' }, subtitle: { type: 'STRING' }, authors: { type: 'ARRAY', items: { type: 'STRING' } },
   publisher: { type: 'STRING' }, year: { type: 'STRING' }, language: { type: 'STRING' }, isbn: { type: 'STRING' },
-  title_latin: { type: 'STRING' }, authors_latin: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['title'] };
+  title_latin: { type: 'STRING' }, authors_latin: { type: 'ARRAY', items: { type: 'STRING' } } },
+  required: ['title', 'subtitle', 'authors', 'publisher', 'year', 'language', 'isbn', 'title_latin', 'authors_latin'] };
 const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
 async function askCover(blob) {
   const img = await shrink(blob, 1400, 0.85);
