@@ -122,7 +122,7 @@ async function imageSearch(isbn, title) {
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const decode = s => String(s || '').replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&rarr;/g, '→').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 function parseDDG(html) {
   const out = [];
@@ -159,12 +159,38 @@ function parseBingRss(xml) {
   }
   return out;
 }
-const QUERIES = [isbn => isbn, isbn => `isbn ${isbn} book`, isbn => `"${isbn}"`];
-const SEARCHES = [];
-for (const q of QUERIES) {
-  SEARCHES.push(['bing ' + q('X'), isbn => `https://www.bing.com/search?q=${encodeURIComponent(q(isbn))}&setlang=en-IN&cc=IN&mkt=en-IN`, x => parseBing(x)]);
+// Bing sends cloud servers unrelated results, so Yahoo and DuckDuckGo go first.
+const SEARCHES = [
+  ['yahoo', isbn => `https://search.yahoo.com/search?p=${isbn}`, x => parseYahoo(x)],
+  ['ddg-lite', isbn => `https://lite.duckduckgo.com/lite/?q=${isbn}`, x => parseDDGLite(x)],
+  ['bing', isbn => `https://www.bing.com/search?q=${isbn}&setlang=en-IN&cc=IN&mkt=en-IN`, x => parseBing(x)]
+];
+SEARCHES.splice(2, 0, ['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]);
+function parseYahoo(html) {
+  const out = [];
+  for (const b of html.split(/<div class="dd [^"]*algo/).slice(1)) {
+    if (out.length >= 12) break;
+    let url = (b.match(/RU=([^/]+)\//) || [])[1];
+    url = url ? decodeURIComponent(url) : decode((b.match(/<a[^>]+href="(https?:[^"]+)"/) || [])[1] || '');
+    if (!/^https?:/.test(url) || /yahoo\.(com|uservoice)/.test(host(url))) continue;
+    out.push({ url, title: decode((b.match(/<h3[^>]*>([\s\S]*?)<\/h3>/) || [])[1] || ''),
+      snippet: decode((b.match(/<div class="compText[^>]*>([\s\S]*?)<\/div>/) || [])[1] || '') });
+  }
+  return out;
 }
-SEARCHES.push(['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]);
+function parseDDGLite(html) {
+  const out = [];
+  for (const b of html.split(/<a[^>]+class=['"]result-link['"]/).slice(1)) {
+    if (out.length >= 12) break;
+    const href = (b.match(/href=['"]([^'"]+)['"]/) || [])[1] || '';
+    let url = decode(href); const uddg = url.match(/[?&]uddg=([^&]+)/); if (uddg) url = decodeURIComponent(uddg[1]);
+    if (url.startsWith('//')) url = 'https:' + url;
+    if (!/^https?:/.test(url)) continue;
+    out.push({ url, title: decode((b.match(/>([\s\S]*?)<\/a>/) || [])[1] || ''),
+      snippet: decode((b.match(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/) || [])[1] || '') });
+  }
+  return out;
+}
 function parseBing(html) {
   const out = [];
   for (const block of html.split(/<li class="b_algo"/).slice(1)) {
