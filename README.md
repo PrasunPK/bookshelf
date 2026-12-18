@@ -3,7 +3,7 @@
 A Progressive Web App (PWA). Plain HTML/CSS/JS, no build step, no server, no account.
 
 ## What it does
-- **Scan a barcode** with the phone camera (native BarcodeDetector on Android Chrome, bundled ZXing on iPhone/others), or read it from a photo, or type the ISBN.
+- **Scan a barcode** with the phone camera (native BarcodeDetector on Android Chrome, ZXing-C++ WebAssembly on iPhone/others), or read it from a photo, or type the ISBN.
 - **Auto-fills details** from Open Library + Google Books (both free, no key needed) and downloads the cover so it works offline.
 - **Your own cover photo**: take a picture or pick one; it is resized to ~900px JPEG to save space.
 - **Fast search** across title, author, ISBN, tags, shelf, notes, lent-to (accent-insensitive, multi-word), plus status chips (Unread / Reading / Read / Lent out / Wishlist), shelf filter, sort, grid or list view.
@@ -28,4 +28,4 @@ Then on the phone: open the URL → Share / ⋮ menu → **Add to Home Screen**.
 
 ## Files
 `index.html`, `styles.css`, `app.js` (all app logic), `sw.js` (offline cache – bump `VERSION` after edits),
-`manifest.webmanifest`, `icons/`, `vendor/zxing.min.js` (@zxing/library 0.21.3, Apache-2.0).
+`manifest.webmanifest`, `icons/`, `vendor/barcode-detector.js` + `vendor/zxing_reader.wasm` (barcode-detector 3.2.5 / zxing-wasm 3.1.8, MIT; ZXing-C++ Apache-2.0).

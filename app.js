@@ -364,87 +364,126 @@ async function quickStatus(k) {
 }
 
 /* ---------- Scanner ---------- */
-let stream = null, scanning = false, zx = null, onCode = null;
+// Uses the phone's built-in BarcodeDetector where it exists (Android Chrome),
+// otherwise ZXing-C++ compiled to WebAssembly (iPhone / iPad / desktop), served from vendor/.
+let stream = null, scanning = false, onCode = null, detector = null, hintT = null;
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
-function loadZXing() {
-  if (window.ZXing) return Promise.resolve();
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'vendor/zxing.min.js'; s.onload = res; s.onerror = () => rej(new Error('Scanner library failed to load')); document.head.appendChild(s); });
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load the scanner')); document.head.appendChild(s); });
 }
-async function nativeDetector() {
-  if (!('BarcodeDetector' in window)) return null;
-  try { const f = await BarcodeDetector.getSupportedFormats(); if (!f.includes('ean_13')) return null; return new BarcodeDetector({ formats: FORMATS.filter(x => f.includes(x)) }); }
-  catch { return null; }
+async function getDetector() {
+  if (detector) return detector;
+  if ('BarcodeDetector' in window) {
+    try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) return detector = new BarcodeDetector({ formats: FORMATS.filter(x => f.includes(x)) }); } catch {}
+  }
+  if (!window.BarcodeDetectionAPI) await loadScript('vendor/barcode-detector.js');
+  const api = window.BarcodeDetectionAPI;
+  const wasmURL = new URL('vendor/zxing_reader.wasm', location.href).href;
+  api.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? wasmURL : pre + p }, fireImmediately: true });
+  return detector = new api.BarcodeDetector({ formats: FORMATS });
 }
-function zxReader() {
-  const h = new Map();
-  h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]);
-  h.set(ZXing.DecodeHintType.TRY_HARDER, true);
-  return new ZXing.BrowserMultiFormatReader(h, 250);
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: true });
+// Crop the middle band of the frame (where the guide box is) and enlarge it: small barcodes read far better.
+// mode 0: wide centre band, 1: tight centre (small barcodes), 2: whole frame.
+function cropFrame(video, mode) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  let sw = vw, sh = vh;
+  if (mode === 0) { sw = vw * 0.8; sh = Math.min(vh, sw * 0.6); }
+  if (mode === 1) { sw = vw * 0.5; sh = Math.min(vh, sw * 0.7); }
+  const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+  const scale = Math.min(2, 1400 / sw);
+  work.width = Math.round(sw * scale); work.height = Math.round(sh * scale);
+  wctx.drawImage(video, sx, sy, sw, sh, 0, 0, work.width, work.height);
+  return work;
 }
 async function openScanner(cb) {
   onCode = cb;
-  $('scanMsg').textContent = 'Point the camera at the barcode on the back cover';
+  const msg = $('scanMsg'), video = $('video');
+  msg.textContent = 'Starting camera…';
   $('scanDlg').showModal();
-  const video = $('video');
-  if (!navigator.mediaDevices?.getUserMedia) { $('scanMsg').textContent = 'Camera not available here. Use “From photo” or “Type ISBN”.'; return; }
+  if (!navigator.mediaDevices?.getUserMedia) { msg.textContent = 'Camera needs the https:// link of the app. Use “From photo” or “Type ISBN”.'; return; }
+  scanning = true;
   try {
-    scanning = true;
-    const det = await nativeDetector();
-    const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
-    if (det) {
-      stream = await navigator.mediaDevices.getUserMedia(constraints);
-      video.srcObject = stream; await video.play();
-      const tick = async () => {
-        if (!scanning) return;
-        try { const r = await det.detect(video); const hit = r.find(x => /^\d{8,13}$/.test(x.rawValue)); if (hit) return gotCode(hit.rawValue); } catch {}
-        setTimeout(tick, 120);
-      };
-      tick();
-    } else {
-      await loadZXing();
-      zx = zxReader();
-      await zx.decodeFromConstraints(constraints, video, (res) => { if (res && scanning) gotCode(res.getText()); });
-    }
+    const [det, s] = await Promise.all([getDetector(), navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })]);
+    if (!scanning) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; video.srcObject = s;
+    await video.play().catch(() => {});
+    const track = s.getVideoTracks()[0];
+    try { const c = track.getCapabilities?.(); if (c?.focusMode?.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+    msg.textContent = 'Hold the barcode inside the box, about a hand’s length away';
+    clearTimeout(hintT);
+    hintT = setTimeout(() => { if (scanning) msg.textContent = 'Not reading yet? Move a little closer or tilt to avoid glare. You can also use “From photo”.'; }, 9000);
+    let n = 0;
+    const tick = async () => {
+      if (!scanning) return;
+      try {
+        const frame = cropFrame(video, [0, 1, 0, 2][n++ % 4]);
+        if (frame) {
+          const r = await det.detect(frame);
+          const hit = r.find(x => /^\d{8,13}$/.test(x.rawValue));
+          if (hit && gotCode(hit.rawValue)) return;
+        }
+      } catch {}
+      setTimeout(tick, 80);
+    };
+    tick();
   } catch (e) {
-    $('scanMsg').textContent = e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow it in your browser settings, or use “From photo”.' : 'Could not start the camera: ' + e.message;
+    scanning = false;
+    msg.textContent = e.name === 'NotAllowedError'
+      ? 'Camera access is blocked. On iPhone: Settings › Safari › Camera › Allow, then try again. Or use “From photo”.'
+      : 'Could not start the camera (' + (e.message || e.name) + '). Use “From photo” or “Type ISBN”.';
   }
 }
 function stopScanner() {
-  scanning = false;
-  try { zx?.reset(); } catch {} zx = null;
+  scanning = false; clearTimeout(hintT);
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('video').srcObject = null;
   if ($('scanDlg').open) $('scanDlg').close();
 }
-let last = '', lastN = 0;
 function gotCode(code) {
   code = String(code).replace(/\D/g, '');
   if (code.length === 12) code = '0' + code; // UPC-A as EAN-13
-  if (code.length === 13 && !validEan13(code)) return;
-  // Require two matching reads to avoid misreads.
-  if (code === last) lastN++; else { last = code; lastN = 1; }
-  if (lastN < 2) return;
-  last = ''; lastN = 0;
-  document.querySelector('.reticle').classList.add('hit');
+  if (code.length === 13 && !validEan13(code)) return false;
+  const ret = document.querySelector('.reticle'); ret.classList.add('hit');
   navigator.vibrate?.(60);
-  setTimeout(() => document.querySelector('.reticle').classList.remove('hit'), 400);
-  stopScanner();
-  if (!/^97[89]/.test(code)) toast('That barcode is not an ISBN, but I will try it.');
-  onCode?.(code);
+  setTimeout(() => ret.classList.remove('hit'), 400);
+  setTimeout(() => {
+    stopScanner();
+    if (!/^97[89]/.test(code)) toast('That barcode is not an ISBN, but I will try it.');
+    onCode?.(code);
+  }, 250);
+  scanning = false;
+  return true;
 }
+// Photos show the whole book, and busy artwork next to a small barcode confuses the reader,
+// so we also scan overlapping tiles of the photo until one of them contains a readable barcode.
 async function scanFromPhoto(file) {
   if (!file) return;
-  $('scanMsg').textContent = 'Reading the photo…';
+  const msg = $('scanMsg'); msg.textContent = 'Reading the photo…';
   try {
-    const det = await nativeDetector(); let code = '';
-    if (det) { const r = await det.detect(await createImageBitmap(file)); code = r[0]?.rawValue || ''; }
-    if (!code) {
-      await loadZXing(); const u = URL.createObjectURL(file);
-      try { code = (await zxReader().decodeFromImageUrl(u)).getText(); } finally { URL.revokeObjectURL(u); }
+    const det = await getDetector();
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const W = Math.round(bmp.width * k), H = Math.round(bmp.height * k);
+    const src = document.createElement('canvas'); src.width = W; src.height = H;
+    src.getContext('2d').drawImage(bmp, 0, 0, W, H);
+    const tile = document.createElement('canvas'), tctx = tile.getContext('2d', { willReadFrequently: true });
+    const read = async img => { const r = await det.detect(img); const hit = r.find(x => /^\d{8,13}$/.test(x.rawValue)); return hit && gotCode(hit.rawValue); };
+    if (await read(src)) return;
+    const pos = (L, t) => { const n = Math.max(1, Math.ceil((L - t) / (t / 3)) + 1); return [...Array(n)].map((_, i) => n === 1 ? 0 : (L - t) * i / (n - 1)); };
+    for (const f of [0.4, 0.3, 0.22]) {
+      const tw = Math.min(W, Math.max(W, H) * f * 1.05), th = Math.min(H, Math.max(W, H) * f);
+      for (const y of pos(H, th)) for (const x of pos(W, tw)) {
+        tile.width = Math.round(tw); tile.height = Math.round(th);
+        tctx.drawImage(src, x, y, tw, th, 0, 0, tile.width, tile.height);
+        if (await read(tile)) return;
+      }
     }
-    if (code) { last = code.replace(/\D/g, ''); lastN = 1; gotCode(code); }
-    else $('scanMsg').textContent = 'No barcode found in that photo. Try a closer, sharper shot.';
-  } catch { $('scanMsg').textContent = 'No barcode found in that photo. Try a closer, sharper shot.'; }
+    msg.textContent = 'No barcode found in that photo. Try a closer, sharper shot of the barcode.';
+  } catch (e) { msg.textContent = 'Could not read that photo (' + (e.message || e.name) + ').'; }
 }
 function handleScanned(code) {
   const isbn = toIsbn13(code);
