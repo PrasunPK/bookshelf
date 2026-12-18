@@ -4,6 +4,11 @@
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Library catalogues romanise Indian titles with accent marks (Tārānātha, Bandyopādhyāẏa).
+// Turn those into plain letters; text in other scripts (e.g. Bengali) is left untouched.
+const plain = v => Array.isArray(v) ? v.map(plain) : typeof v === 'string'
+  ? v.normalize('NFD').replace(/([A-Za-z])[\u0300-\u036f]+/g, '$1').normalize('NFC') : v;
+const PLAIN_FIELDS = ['title', 'subtitle', 'authors', 'publisher'];
 const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -335,7 +340,7 @@ async function runLookup(isbnRaw) {
         : 'No match found online. Add a cover photo and fill in the details by hand.';
       return;
     }
-    const set = (k, v) => { if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
+    const set = (k, v) => { v = PLAIN_FIELDS.includes(k) ? plain(v) : v; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
     ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'description'].forEach(k => set(k, r[k]));
     editing.categories = r.categories;
     if (!$('f_tags').value && r.categories.length) $('f_tags').value = r.categories.slice(0, 3).join(', ');
@@ -851,6 +856,16 @@ $('syncBannerBtn').addEventListener('click', () => runSync(true));
   try { books = (await db.all()).map(indexBook); }
   catch (e) { toast('Storage is unavailable in this browser mode (private browsing?)', 6000); }
   applyTheme(document.documentElement.dataset.theme || 'dark'); applyName();
+  if (!ls.get('plainNamesV1', false)) { // one-time cleanup of books saved before accent marks were stripped
+    const fixed = [];
+    for (const b of books) {
+      if (PLAIN_FIELDS.some(k => JSON.stringify(plain(b[k])) !== JSON.stringify(b[k]))) {
+        PLAIN_FIELDS.forEach(k => b[k] = plain(b[k])); b.updatedAt = Date.now(); indexBook(b);
+        const { _s, ...rec } = b; fixed.push(rec);
+      }
+    }
+    try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
+  }
   render(); syncStatus(); runSync(false);
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
