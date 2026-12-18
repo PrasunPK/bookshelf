@@ -35,9 +35,8 @@ export default {
         const isbn = (url.searchParams.get('isbn') || '9789350203552').replace(/\D/g, '');
         const out = {};
         for (const [name, u, parse] of SEARCHES) {
-          const r = await fetch(u(isbn), { headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' } }).catch(e => ({ status: 'ERR ' + e.message, text: async () => '' }));
-          const t = await r.text();
-          const res = parse(t);
+          const r = await fetchPage(u(isbn)); const t = r.text;
+          const res = parse(t, isbn);
           out[name] = { status: r.status, bytes: t.length, results: res.length, withIsbn: res.filter(x => (x.title + x.snippet + x.url).includes(isbn)).length,
             top: res.slice(0, 6).map(x => x.title.slice(0, 70) + ' | ' + x.url.slice(0, 70)), head: res.length ? '' : t.slice(0, 300) };
         }
@@ -62,20 +61,32 @@ export default {
 const json = (d, s, h) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json; charset=utf-8', ...h } });
 function withCors(res, cors) { const r = new Response(res.body, res); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; }
 
-async function get(u, ms = 7000) {
+// Follows redirects by hand and keeps cookies, because some sites (Yahoo) bounce a visitor
+// through a cookie check before showing results.
+async function fetchPage(u, ms = 8000) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+  const jar = new Map();
   try {
-    const r = await fetch(u, { signal: c.signal, redirect: 'follow', headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-IN,en;q=0.9,bn;q=0.8' } });
-    if (!r.ok) return '';
-    return await r.text();
-  } catch { return ''; } finally { clearTimeout(t); }
+    for (let hop = 0; hop < 8; hop++) {
+      const headers = { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-IN,en;q=0.9,bn;q=0.8' };
+      if (jar.size) headers.Cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+      const r = await fetch(u, { signal: c.signal, redirect: 'manual', headers });
+      const sc = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : (r.headers.get('set-cookie') || '').split(/,(?=\s*[^;=\s]+=)/);
+      for (const line of sc) { const m = String(line).match(/^\s*([^=;\s]+)=([^;]*)/); if (m) jar.set(m[1], m[2]); }
+      const loc = r.headers.get('location');
+      if (r.status >= 300 && r.status < 400 && loc) { u = new URL(loc, u).toString(); continue; }
+      return { status: r.status, text: await r.text() };
+    }
+    return { status: 'too many redirects', text: '' };
+  } catch (e) { return { status: 'ERR ' + (e && e.message || e), text: '' }; } finally { clearTimeout(t); }
 }
+async function get(u, ms) { const r = await fetchPage(u, ms); return r.status === 200 ? r.text : ''; }
 
 const latin = s => /[A-Za-z]/.test(s) && !/[\u0900-\u0DFF]/.test(s);
 const native = s => /[\u0900-\u0DFF]/.test(s);
 async function lookup(isbn) {
   let results = [];
-  for (const [, u, parse] of SEARCHES) { results = parse(await get(u(isbn))); if (results.some(r => (r.title + r.snippet + r.url).includes(isbn))) break; }
+  for (const [, u, parse] of SEARCHES) { results = parse(await get(u(isbn)), isbn); if (results.some(r => (r.title + r.snippet + r.url).includes(isbn))) break; }
   // keep results that are about this ISBN (mention it) or come from a known bookshop
   results = results.filter(r => (r.title + ' ' + r.snippet + ' ' + r.url).includes(isbn) || SHOPS.some(s => host(r.url).endsWith(s)));
   const rank = r => { const i = SHOPS.findIndex(s => host(r.url).endsWith(s)); return i < 0 ? 50 : i; };
@@ -163,9 +174,21 @@ function parseBingRss(xml) {
 const SEARCHES = [
   ['yahoo', isbn => `https://search.yahoo.com/search?p=${isbn}`, x => parseYahoo(x)],
   ['ddg-lite', isbn => `https://lite.duckduckgo.com/lite/?q=${isbn}`, x => parseDDGLite(x)],
+  ['boichitro', isbn => `https://boichitro.in/isbn/${isbn}/`, (x, isbn) => parseBoichitro(x, isbn)],
   ['bing', isbn => `https://www.bing.com/search?q=${isbn}&setlang=en-IN&cc=IN&mkt=en-IN`, x => parseBing(x)]
 ];
 SEARCHES.splice(2, 0, ['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]);
+// BoiChitro has a page per ISBN that links to the book's product page.
+function parseBoichitro(html, isbn) {
+  const best = new Map();
+  for (const m of html.matchAll(/<a[^>]+href="(https:\/\/boichitro\.in\/product\/[^"?#]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    // a link's text can run the Bengali and English titles together: split them
+    const title = decode(m[2].replace(/<\/(h\d|span|div|p)>/g, ' | ')).replace(/([\u0980-\u09FF\u0966-\u096F])(?=[A-Za-z])/g, '$1 | ');
+    if (!title || /^(quick view|add to cart|read more)$/i.test(title)) continue;
+    if ((best.get(m[1]) || '').length < title.length) best.set(m[1], title);
+  }
+  return [...best].slice(0, 3).flatMap(([url, title]) => title.split(' | ').map(t => t.trim()).filter(Boolean).map(t => ({ url, title: t, snippet: isbn })));
+}
 function parseYahoo(html) {
   const out = [];
   for (const b of html.split(/<div class="dd [^"]*algo/).slice(1)) {
