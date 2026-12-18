@@ -13,6 +13,26 @@ const STATUSES = [['', 'All'], ['unread', 'Unread'], ['reading', 'Reading'], ['r
 const STATUS_LABEL = Object.fromEntries(STATUSES);
 const PAGE = 120;
 
+/* ---------- Modals ----------
+   Plain fixed-position layers instead of <dialog>: iPhone Safari placed dialogs off-screen. */
+let modalZ = 0;
+for (const m of document.querySelectorAll('.modal')) {
+  Object.defineProperty(m, 'open', { get() { return !this.hidden; } });
+  m.showModal = () => {
+    m.hidden = false; m.style.zIndex = 90 + (++modalZ); document.body.classList.add('noscroll');
+    const body = m.querySelector('.sheetbody'); if (body) body.scrollTop = 0;
+  };
+  m.close = () => {
+    m.hidden = true;
+    if (!document.querySelector('.modal:not([hidden])') && $('scanDlg').hidden) document.body.classList.remove('noscroll');
+  };
+}
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const open = [...document.querySelectorAll('.modal:not([hidden])')].sort((a, b) => b.style.zIndex - a.style.zIndex)[0];
+  if (open && open.id !== 'editDlg') open.id === 'confirmDlg' ? $('confirmNo').click() : open.close();
+});
+
 /* ---------- IndexedDB ---------- */
 const db = {
   _p: null,
@@ -150,7 +170,6 @@ function confirmBox(text, yes = 'Yes') {
     const d = $('confirmDlg'); $('confirmText').textContent = text; $('confirmYes').textContent = yes;
     const done = v => { d.close(); $('confirmYes').onclick = $('confirmNo').onclick = null; res(v); };
     $('confirmYes').onclick = () => done(true); $('confirmNo').onclick = () => done(false);
-    d.oncancel = () => done(false);
     d.showModal();
   });
 }
@@ -201,9 +220,18 @@ async function fromOpenLibrary(isbn) {
     description: desc, coverUrl: d.cover?.large || d.cover?.medium || ''
   };
 }
+// Google Books no longer answers without an API key (keyless quota is 0), so a free key is needed:
+// either the site-wide one in config.js or one pasted in Settings on this device.
+const googleKey = () => (ls.get('gkey', '') || window.BOOKSHELF_CONFIG?.googleBooksKey || '').trim();
+let lookupNote = '';
 async function fromGoogle(isbn) {
-  const key = ls.get('gkey', '');
-  const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}${key ? '&key=' + encodeURIComponent(key) : ''}`);
+  const key = googleKey();
+  if (!key) { lookupNote = 'nokey'; return null; }
+  const base = `https://www.googleapis.com/books/v1/volumes?key=${encodeURIComponent(key)}&q=`;
+  let j;
+  try { j = await getJSON(base + 'isbn:' + isbn); }
+  catch (e) { lookupNote = /HTTP (400|403|429)/.test(e.message) ? 'badkey' : 'neterr'; throw e; }
+  if (!j.items?.length) j = await getJSON(base + isbn).catch(() => ({}));
   const v = j.items?.[0]?.volumeInfo; if (!v) return null;
   const img = v.imageLinks?.thumbnail || v.imageLinks?.smallThumbnail || '';
   return {
@@ -214,6 +242,7 @@ async function fromGoogle(isbn) {
   };
 }
 async function lookup(isbn) {
+  lookupNote = '';
   const [ol, gb] = await Promise.allSettled([fromOpenLibrary(isbn), fromGoogle(isbn)]);
   const a = ol.value || {}, g = gb.value || {};
   if (!ol.value && !gb.value) return null;
@@ -298,7 +327,14 @@ async function runLookup(isbnRaw) {
   $('lookupBtn').disabled = true; $('lookupMsg').textContent = 'Looking up the book…';
   try {
     const r = await lookup(isbn);
-    if (!r) { $('lookupMsg').textContent = 'No match found online. Add a cover photo and fill in the details by hand.'; return; }
+    if (!r) {
+      $('lookupMsg').textContent = lookupNote === 'nokey'
+        ? 'Not found in Open Library. Google Books (which knows far more books, including Indian titles) needs a free API key: add it under Settings › Book lookup, then tap Look up again.'
+        : lookupNote === 'badkey'
+        ? 'Google Books refused the request. Check the API key under Settings › Book lookup (Books API enabled, website restriction includes this site).'
+        : 'No match found online. Add a cover photo and fill in the details by hand.';
+      return;
+    }
     const set = (k, v) => { if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
     ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'description'].forEach(k => set(k, r[k]));
     editing.categories = r.categories;
@@ -560,7 +596,7 @@ async function importJson(file) {
   } catch (e) { toast('Could not restore: ' + e.message, 4000); }
 }
 async function updateStorageInfo() {
-  let s = `${books.length} books stored on this device.`;
+  let s = `${books.length} book${books.length === 1 ? "" : "s"} stored on this device.`;
   try { const e = await navigator.storage?.estimate?.(); if (e?.usage) s += ` Using ${(e.usage / 1048576).toFixed(1)} MB.`; } catch {}
   try { if (await navigator.storage?.persisted?.()) s += ' Storage is protected from automatic clean-up.'; } catch {}
   const lb = ls.get('lastBackup', 0);

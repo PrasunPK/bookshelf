@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Cormorant+Garamond:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -204,8 +204,8 @@
 </div>
 
 <!-- Add / edit form -->
-<dialog id="editDlg" class="sheet">
-  <form id="editForm" method="dialog">
+<div id="editDlg" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true">
+  <form id="editForm" novalidate>
     <div class="sheethead">
       <button type="button" class="btn ghost" id="editCancel">Cancel</button>
       <h2 id="editTitle">Add book</h2>
@@ -272,20 +272,20 @@
       <button type="button" class="btn danger" id="deleteBtn" hidden>Delete this book</button>
     </div>
   </form>
-</dialog>
+</div></div>
 
 <!-- Detail -->
-<dialog id="detailDlg" class="sheet">
+<div id="detailDlg" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true">
   <div class="sheethead">
     <button type="button" class="btn ghost" id="detailClose">Close</button>
     <h2>Book</h2>
     <button type="button" class="btn solid" id="detailEdit">Edit</button>
   </div>
   <div class="sheetbody" id="detailBody"></div>
-</dialog>
+</div></div>
 
 <!-- Settings / backup -->
-<dialog id="setDlg" class="sheet">
+<div id="setDlg" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true">
   <div class="sheethead">
     <span></span>
     <h2>Backup &amp; settings</h2>
@@ -303,16 +303,16 @@
       <label class="btn">Restore from backup<input id="importFile" type="file" accept=".json,application/json" hidden></label>
     </div>
     <h3>Book lookup</h3>
-    <p class="note">Barcode lookups use Open Library and Google Books, both free. If Google Books says its daily limit is reached, paste a free Google Books API key here (optional).</p>
-    <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Optional"></label>
+    <p class="note">Lookups use Open Library and Google Books. Google Books knows far more titles (including Indian books) but needs a free API key: Google Cloud Console › enable “Books API” › Credentials › Create API key. Paste it here.</p>
+    <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Paste key (starts with AIza…)"></label>
     <h3>Danger zone</h3>
     <button class="btn danger" id="wipeBtn">Delete all books on this device</button>
     <p class="note small">Bookshelf v1 · works offline · no account, no server.</p>
   </div>
-</dialog>
+</div></div>
 
 <!-- About -->
-<dialog id="aboutDlg" class="sheet">
+<div id="aboutDlg" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true">
   <div class="sheethead"><span></span><h2>About</h2><button type="button" class="btn solid" id="aboutClose">Done</button></div>
   <div class="sheetbody about">
     <svg class="logomark big"><use href="#logo"/></svg>
@@ -321,19 +321,20 @@
     <p class="note">Everything stays on this device: no account, no server, no cost. Book details come from Open Library and Google Books. Barcode reading uses ZXing.</p>
     <p class="note small">Tip: add it to your Home Screen from the Share menu to use it like an app, even offline.</p>
   </div>
-</dialog>
+</div></div>
 
 <!-- Confirm -->
-<dialog id="confirmDlg" class="mini">
+<div id="confirmDlg" class="modal center" hidden><div class="mini" role="alertdialog" aria-modal="true">
   <p id="confirmText"></p>
   <div class="row end">
     <button class="btn ghost" value="no" id="confirmNo">Cancel</button>
     <button class="btn danger" value="yes" id="confirmYes">Yes</button>
   </div>
-</dialog>
+</div></div>
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="app.js?v=4"></script>
+<script src="config.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
