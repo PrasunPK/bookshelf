@@ -7,8 +7,8 @@
 const ALLOWED_ORIGINS = ['https://prasunpk.github.io', 'http://localhost:8765'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 // Bookshops whose pages describe books well, best first.
-const SHOPS = ['baatighar.com', 'rokomari.com', 'boichitro.in', 'bookswagon.com', 'amazon.in', 'flipkart.com', 'sapnaonline.com',
-  'kitabay.com', 'crossword.in', 'bookchor.com', 'goodreads.com', 'amazon.com', 'abebooks.com', 'bookfinder.com'];
+const SHOPS = ['baatighar.com', 'rokomari.com', 'boichitro.in', 'bookswagon.com', 'sapnaonline.com',
+  'kitabay.com', 'crossword.in', 'bookchor.com', 'abebooks.com'];
 
 export default {
   async fetch(req) {
@@ -58,51 +58,85 @@ async function get(u, ms = 7000) {
   } catch { return ''; } finally { clearTimeout(t); }
 }
 
-export async function lookup(isbn) {
-  let results = parseDDG(await get('https://html.duckduckgo.com/html/?q=' + isbn));
-  if (!results.length) results = parseBing(await get('https://www.bing.com/search?q=' + isbn + '&setlang=en-IN'));
+const latin = s => /[A-Za-z]/.test(s) && !/[\u0980-\u09FF\u0900-\u097F]/.test(s);
+async function lookup(isbn) {
+  let results = parseBing(await get('https://www.bing.com/search?q=' + isbn + '&setlang=en-IN&cc=IN'));
+  if (!results.length) results = parseDDG(await get('https://html.duckduckgo.com/html/?q=' + isbn));
+  // keep results that are about this ISBN (mention it) or come from a known bookshop
   results = results.filter(r => (r.title + ' ' + r.snippet + ' ' + r.url).includes(isbn) || SHOPS.some(s => host(r.url).endsWith(s)));
-  const rank = r => { const i = SHOPS.findIndex(s => host(r.url).endsWith(s)); return i < 0 ? 99 : i; };
+  const rank = r => { const i = SHOPS.findIndex(s => host(r.url).endsWith(s)); return i < 0 ? 50 : i; };
   results.sort((a, b) => rank(a) - rank(b));
-  const out = { isbn, title: '', altTitle: '', authors: [], publisher: '', image: '', source: '', candidates: results.slice(0, 5).map(r => r.url) };
-  for (const r of results.slice(0, 4)) {
-    const meta = parsePage(await get(r.url), r.url);
-    const fromSnip = parseSnippet(r);
-    merge(out, meta); merge(out, fromSnip);
-    if (!out.source && (meta.title || fromSnip.title)) out.source = r.url;
-    if (out.title && out.image && out.authors.length) break;
+  const cands = results.map(r => ({ ...parseSnippet(r), url: r.url }));
+  // read up to 3 bookshop pages for cover, publisher and cleaner names
+  let fetched = 0;
+  for (const r of results) {
+    if (fetched >= 3 || rank(r) >= 50) break;
+    fetched++;
+    const p = parsePage(await get(r.url), r.url);
+    if (p.title || p.image) cands.unshift({ ...p, url: r.url, page: true });
   }
+  const pick = (f, pref) => { for (const c of cands) { const v = f(c); if (v && (!pref || pref(v))) return v; } return ''; };
+  const out = {
+    isbn,
+    title: pick(c => c.title, latin) || pick(c => c.title),
+    altTitle: '', authors: [], publisher: pick(c => c.publisher, latin) || pick(c => c.publisher), pages: pick(c => c.pages),
+    image: pick(c => c.image), source: ''
+  };
+  out.altTitle = pick(c => c.title, t => !latin(t) && t !== out.title);
+  out.authors = pick(c => c.authors?.length ? c.authors : '', a => latin(a.join(' '))) || pick(c => c.authors?.length ? c.authors : '') || [];
+  out.source = (cands.find(c => c.title === out.title) || {}).url || '';
+  if (!out.image && out.title) out.image = await imageSearch(isbn, out.title);
   return out;
 }
-function merge(o, m) {
-  if (!o.title && m.title) o.title = m.title;
-  else if (m.title && m.title !== o.title && !o.altTitle) o.altTitle = m.title;
-  if (!o.authors.length && m.authors?.length) o.authors = m.authors;
-  if (!o.publisher && m.publisher) o.publisher = m.publisher;
-  if (!o.image && m.image) o.image = m.image;
-  if (!o.pages && m.pages) o.pages = m.pages;
+// Bing image search for a cover when no bookshop page gave one.
+async function imageSearch(isbn, title) {
+  try {
+    const html = await get(`https://www.bing.com/images/search?q=${isbn}&form=HDRSC2`);
+    const imgs = [...html.matchAll(/class="iusc"[^>]*\sm="([^"]+)"/g)].slice(0, 20).map(m => {
+      try { return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')); } catch { return null; }
+    }).filter(Boolean);
+    const words = title.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+    const good = imgs.find(x => (x.murl + x.purl).includes(isbn)) || imgs.find(x => SHOPS.some(s => host(x.purl).endsWith(s)))
+      || imgs.find(x => words.some(w => (x.t || '').toLowerCase().includes(w)));
+    return good ? good.murl : '';
+  } catch { return ''; }
 }
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-export const decode = s => String(s || '').replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+const decode = s => String(s || '').replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
-export function parseDDG(html) {
+function parseDDG(html) {
   const out = [];
-  const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
-  let m;
-  while ((m = re.exec(html)) && out.length < 12) {
-    let u = decode(m[1]);
+  for (const block of html.split(/class="result__a"/).slice(1)) {
+    if (out.length >= 12) break;
+    const href = (block.match(/href="([^"]+)"/) || [])[1]; if (!href) continue;
+    let u = decode(href);
     const q = u.match(/[?&]uddg=([^&]+)/); if (q) u = decodeURIComponent(q[1]);
     if (u.startsWith('//')) u = 'https:' + u;
     if (/duckduckgo\.com\/y\.js|ad_provider/.test(u)) continue;
-    out.push({ url: u, title: decode(m[2]), snippet: decode(m[3] || '') });
+    const title = decode((block.match(/>([\s\S]*?)<\/a>/) || [])[1]);
+    const snippet = decode((block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/) || [])[1]);
+    out.push({ url: u, title, snippet });
   }
   return out;
 }
-export function parseBing(html) {
-  const out = []; const re = /<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)<\/p>)?/g;
-  let m; while ((m = re.exec(html)) && out.length < 12) out.push({ url: decode(m[1]), title: decode(m[2]), snippet: decode(m[3] || '') });
+// Bing links go through bing.com/ck/a?...&u=a1<base64url of the real address>
+function unwrapBing(href) {
+  try {
+    const u = new URL(href); if (!/bing\.com$/.test(u.hostname)) return href;
+    const b = (u.searchParams.get('u') || '').replace(/^a1/, '').replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b + '==='.slice((b.length + 3) % 4));
+    return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+  } catch { return href; }
+}
+function parseBing(html) {
+  const out = [];
+  for (const block of html.split(/<li class="b_algo"/).slice(1)) {
+    if (out.length >= 12) break;
+    const m = block.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/); if (!m) continue;
+    out.push({ url: unwrapBing(decode(m[1])), title: decode(m[2]), snippet: decode((block.match(/<p[^>]*>([\s\S]*?)<\/p>/) || [])[1]) });
+  }
   return out;
 }
 
@@ -111,7 +145,7 @@ const metaTag = (html, name) => {
   const tag = (html.match(re) || [])[0]; if (!tag) return '';
   return decode((tag.match(/content=["']([^"']*)["']/i) || [])[1] || '');
 };
-export function parsePage(html, url) {
+function parsePage(html, url) {
   if (!html) return {};
   const r = { title: '', authors: [], publisher: '', image: '', pages: 0 };
   // JSON-LD Book / Product
@@ -141,20 +175,31 @@ export function parsePage(html, url) {
   if (r.image && r.image.startsWith('/')) r.image = new URL(r.image, url).href;
   return r;
 }
-// Shop-specific title/description patterns.
-export function parseSnippet({ url, title, snippet }) {
+// Turn a search-result / page title into { title, authors, publisher }.
+function parseSnippet({ url, title, snippet }) {
   const h = host(url); title = decode(title); snippet = decode(snippet);
   const r = { title: '', authors: [], publisher: '' };
-  let t = title.replace(/\s*[|–-]\s*(Baatighar|BoiChitro\.In|Rokomari\.com|Amazon\.in|Flipkart\.com|Bookswagon)\s*$/i, '').replace(/^Buy\s+/i, '').replace(/\s+online.*$/i, '');
-  if (/\|\|/.test(t)) { // BoiChitro: "English Title || English Author || বাংলা নাম || লেখক"
+  let t = title.replace(/\s*(\.\.\.|…)\s*/g, ' … ').trim();
+  t = t.replace(/^\d{10,13}\s*[:|-]\s*/, '');                                   // "9789350203552: Title"
+  t = t.replace(/^Buy\s+/i, '').replace(/\s+(Book\s+)?Online\b.*$/i, '');
+  // drop a trailing " - Amazon" / " | BookScouter.com" style site name
+  const site = h.split('.')[0];
+  t = t.replace(new RegExp(`\\s*[-|–:]\\s*[^-|–:]*${site}[^-|–:]*$`, 'i'), '').trim();
+  if (/\|\|/.test(t)) {                                                          // BoiChitro: "Title || Author || বাংলা || লেখক"
     const p = t.split('||').map(x => x.trim()).filter(Boolean);
-    r.title = p[0]; if (p[1] && !/\.\.\.$/.test(p[1])) r.authors = [p[1]];
-  } else if (/rokomari/.test(h) && / - /.test(t)) { const i = t.lastIndexOf(' - '); r.title = t.slice(0, i); r.authors = [t.slice(i + 3)]; }
-  else r.title = /^\d{10,13}\b/.test(t) ? '' : t;
-  let m = snippet.match(/^(.+?), by (.+?), Published by (.+?),/); // Baatighar description
-  if (m) { r.title ||= m[1]; if (!r.authors.length) r.authors = [m[2]]; r.publisher = m[3]; }
-  m = snippet.match(/\(([^()]*(Prakashan|Publish|Publication|Books|Press|প্রকাশন)[^()]*)\)/i); if (m && !r.publisher) r.publisher = m[1].trim();
-  m = snippet.match(/\bby ([A-Z][^,.;|]{2,60})/); if (m && !r.authors.length && !/\bat\b/.test(m[1])) r.authors = [m[1].trim()];
-  r.title = r.title.replace(/\s+\.\.\.$/, '').trim();
+    r.title = p[0]; if (p[1] && !/…$/.test(p[1])) r.authors = [p[1]];
+  } else {
+    let m = t.match(/^(.+?)\s*[:\-–]?\s+by\s+(.+)$/i);                            // "Title : by Author", "Title - by Author (Author"
+    if (m) { r.title = m[1]; r.authors = [m[2]]; }
+    else if ((m = t.match(/^(.+?)\s+[-–]\s+(.+)$/))) { r.title = m[1]; r.authors = [m[2]]; } // "Title - Author"
+    else r.title = t;
+  }
+  let m = snippet.match(/^(.+?), by (.+?), Published by (.+?),/);                 // Baatighar description
+  if (m) { if (!r.title) r.title = m[1]; if (!r.authors.length) r.authors = [m[2]]; r.publisher = m[3]; }
+  m = snippet.match(/\(([^()]*(Prakashan|Publish|Publication|Press|প্রকাশন)[^()]*)\)/i); if (m && !r.publisher) r.publisher = m[1].trim();
+  const clean = x => x.replace(/\s*….*$/, '').replace(/\s*\((Author|Editor|Translator)[^)]*\)?.*$/i, '').replace(/[\s:,;|-]+$/, '').trim();
+  r.title = clean(r.title);
+  r.authors = r.authors.map(clean).flatMap(a => a.split(/\s+(?:and|And|&)\s+|,\s*/)).map(x => x.trim()).filter(a => a && a.length < 60 && !/\d{6}/.test(a));
+  if (/^\d+$/.test(r.title) || r.title.length < 2 || (r.title.toLowerCase().includes(site) && r.title.split(/\s+/).length <= 2)) r.title = '';
   return r;
 }

@@ -246,18 +246,29 @@ async function fromGoogle(isbn) {
     coverUrl: img ? img.replace(/^http:/, 'https:').replace('&edge=curl', '') : ''
   };
 }
+// Web lookup helper (our free Cloudflare Worker): searches bookshop sites for books the databases lack.
+const lookupUrl = () => (window.BOOKSHELF_CONFIG?.lookupUrl || '').replace(/\/+$/, '');
+async function fromWeb(isbn) {
+  if (!lookupUrl()) return null;
+  const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 20000);
+  if (!d || !d.title) return null;
+  return { title: d.title, subtitle: d.altTitle || '', authors: d.authors || [], publisher: d.publisher || '', pages: d.pages || '',
+    coverUrl: d.image ? `${lookupUrl()}/img?u=${encodeURIComponent(d.image)}` : '', source: d.source || '' };
+}
 async function lookup(isbn) {
   lookupNote = '';
-  const [ol, gb] = await Promise.allSettled([fromOpenLibrary(isbn), fromGoogle(isbn)]);
-  const a = ol.value || {}, g = gb.value || {};
-  if (!ol.value && !gb.value) return null;
-  const pick = k => (a[k] && (!Array.isArray(a[k]) || a[k].length)) ? a[k] : g[k];
+  const [ol, gb, wb] = await Promise.allSettled([fromOpenLibrary(isbn), fromGoogle(isbn), fromWeb(isbn)]);
+  const a = ol.value || {}, g = gb.value || {}, w = wb.value || {};
+  if (!ol.value && !gb.value && !wb.value) return null;
+  const has = v => v && (!Array.isArray(v) || v.length);
+  const pick = k => has(a[k]) ? a[k] : has(g[k]) ? g[k] : w[k];
   return {
     title: pick('title'), subtitle: pick('subtitle'), authors: pick('authors') || [],
     publisher: pick('publisher'), year: pick('year'), pages: pick('pages'), language: g.language || a.language,
     categories: pick('categories') || [],
     description: (g.description || '').length > (a.description || '').length ? g.description : a.description,
-    coverCandidates: [a.coverUrl, g.coverUrl, `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`].filter(Boolean)
+    source: w.source && !ol.value && !gb.value ? w.source : '',
+    coverCandidates: [a.coverUrl, g.coverUrl, w.coverUrl, `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`].filter(Boolean)
   };
 }
 // Try to download the cover so it works offline; fall back to remote URL.
@@ -272,7 +283,7 @@ async function fetchCover(cands) {
       return { blob: await shrink(b), url: '' };
     } catch {}
   }
-  return { blob: null, url: cands[0] || '' };
+  return { blob: null, url: cands.find(u => !/default=false/.test(u)) || '' };
 }
 
 /* ---------- Images ---------- */
@@ -335,7 +346,7 @@ async function runLookup(isbnRaw) {
   if (!/^\d{13}$/.test(isbn)) { $('lookupMsg').textContent = 'That does not look like an ISBN (10 or 13 digits).'; return; }
   $('f_isbn').value = isbn;
   if (!navigator.onLine) { $('lookupMsg').textContent = 'You are offline. Fill in the details by hand, or try again later.'; return; }
-  $('lookupBtn').disabled = true; $('lookupMsg').textContent = 'Looking up the book…';
+  $('lookupBtn').disabled = true; $('lookupMsg').textContent = 'Looking up the book… (searching bookshops can take a few seconds)';
   try {
     const r = await lookup(isbn);
     if (!r) {
@@ -357,7 +368,7 @@ async function runLookup(isbnRaw) {
       if (c.blob) draftCover = c.blob; else { draftCoverUrl = c.url; }
       updateCoverPreview();
     }
-    $('lookupMsg').textContent = 'Details filled in from Open Library / Google Books. Check them and tap Save.';
+    $('lookupMsg').textContent = r.source ? 'Details filled in from a bookshop listing found on the web. Check them and tap Save.' : 'Details filled in. Check them and tap Save.';
   } catch (e) {
     $('lookupMsg').textContent = 'Lookup failed (' + e.message + '). You can fill it in by hand.';
   } finally { $('lookupBtn').disabled = false; }
