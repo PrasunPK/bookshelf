@@ -35,8 +35,8 @@
   --wave:.5;
 }
 :root{
-  --sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  --serif:"Cormorant Garamond","Iowan Old Style",Georgia,serif;
+  --sans:"Inter","Noto Sans Bengali","Noto Sans Devanagari",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --serif:"Cormorant Garamond","Noto Serif Bengali","Noto Serif Devanagari","Iowan Old Style",Georgia,serif;
   --grad:linear-gradient(135deg,#8b6cff,#5b3fe0);
   --safe-b:env(safe-area-inset-bottom,0px);
   --safe-t:env(safe-area-inset-top,0px);
@@ -283,3 +283,5 @@ textarea{resize:vertical}
 .linkrow{display:flex;gap:8px;margin:-8px 0 16px}
 .linkrow input{flex:1}
 #lookupMsg a{color:var(--violet-ink);font-weight:600}
+
+.dhead .sub.latin{font-size:13px;opacity:.75;font-style:italic}

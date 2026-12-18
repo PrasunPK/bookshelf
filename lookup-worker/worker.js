@@ -1,5 +1,6 @@
 /* Bookshelf lookup helper — a Cloudflare Worker (free plan: 100,000 requests/day).
-   GET /lookup?isbn=978...  -> { title, altTitle, authors, publisher, image, source }
+   GET /lookup?isbn=978...  -> { title, latinTitle, authors, latinAuthors, publisher, image, source }
+   (title/authors in the book's own script when a listing has it, e.g. Bengali)
    GET /img?u=<image url>   -> the image, with CORS headers so the app can keep a copy offline
    It searches the web (DuckDuckGo, then Bing) for the ISBN, prefers Indian bookshop pages,
    and reads their title / author / publisher / cover from the page's metadata. */
@@ -58,7 +59,8 @@ async function get(u, ms = 7000) {
   } catch { return ''; } finally { clearTimeout(t); }
 }
 
-const latin = s => /[A-Za-z]/.test(s) && !/[\u0980-\u09FF\u0900-\u097F]/.test(s);
+const latin = s => /[A-Za-z]/.test(s) && !/[\u0900-\u0DFF]/.test(s);
+const native = s => /[\u0900-\u0DFF]/.test(s);
 async function lookup(isbn) {
   let results = parseBing(await get('https://www.bing.com/search?q=' + isbn + '&setlang=en-IN&cc=IN'));
   if (!results.length) results = parseDDG(await get('https://html.duckduckgo.com/html/?q=' + isbn));
@@ -76,16 +78,20 @@ async function lookup(isbn) {
     if (p.title || p.image) cands.unshift({ ...p, url: r.url, page: true });
   }
   const pick = (f, pref) => { for (const c of cands) { const v = f(c); if (v && (!pref || pref(v))) return v; } return ''; };
+  const latinTitle = pick(c => c.title, latin);
+  const nativeTitle = pick(c => c.title, native);
+  const latinAuthors = pick(c => c.authors?.length ? c.authors : '', a => latin(a.join(' '))) || [];
+  const nativeAuthors = pick(c => c.authors?.length ? c.authors : '', a => native(a.join(' '))) || [];
   const out = {
     isbn,
-    title: pick(c => c.title, latin) || pick(c => c.title),
-    altTitle: '', authors: [], publisher: pick(c => c.publisher, latin) || pick(c => c.publisher), pages: pick(c => c.pages),
+    title: nativeTitle || latinTitle || pick(c => c.title), latinTitle: nativeTitle ? latinTitle : '',
+    authors: nativeAuthors.length ? nativeAuthors : latinAuthors.length ? latinAuthors : pick(c => c.authors?.length ? c.authors : '') || [],
+    latinAuthors: nativeAuthors.length ? latinAuthors : [],
+    publisher: pick(c => c.publisher, native) || pick(c => c.publisher), pages: pick(c => c.pages),
     image: pick(c => c.image), source: ''
   };
-  out.altTitle = pick(c => c.title, t => !latin(t) && t !== out.title);
-  out.authors = pick(c => c.authors?.length ? c.authors : '', a => latin(a.join(' '))) || pick(c => c.authors?.length ? c.authors : '') || [];
   out.source = (cands.find(c => c.title === out.title) || {}).url || '';
-  if (!out.image && out.title) out.image = await imageSearch(isbn, out.title);
+  if (!out.image && out.title) out.image = await imageSearch(isbn, out.latinTitle || out.title);
   return out;
 }
 // Bing image search for a cover when no bookshop page gave one.

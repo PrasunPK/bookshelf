@@ -9,6 +9,83 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const plain = v => Array.isArray(v) ? v.map(plain) : typeof v === 'string'
   ? v.normalize('NFD').replace(/([A-Za-z])[\u0300-\u036f]+/g, '$1').normalize('NFC') : v;
 const PLAIN_FIELDS = ['title', 'subtitle', 'authors', 'publisher'];
+// ---- Indian scripts: library catalogues romanise titles (ALA-LC: Tārānātha, Bandyopādhyāẏa).
+// Turn those back into the book's own script, and make an English-letter copy of native text for search.
+const INDIC_RE = /[\u0900-\u0DFF]/;
+const SCRIPT_OF = { bn: 0x0980, as: 0x0980, hi: 0x0900, mr: 0x0900, sa: 0x0900, ne: 0x0900, mai: 0x0900, gu: 0x0A80, or: 0x0B00 };
+const LANG_NAME = { bn: 'Bengali', as: 'Assamese', hi: 'Hindi', mr: 'Marathi', sa: 'Sanskrit', ne: 'Nepali', mai: 'Maithili', gu: 'Gujarati', or: 'Odia', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', pa: 'Punjabi', ur: 'Urdu' };
+const LANG_CODE = Object.fromEntries(Object.entries(LANG_NAME).map(([k, v]) => [v.toLowerCase(), k]));
+const langCode = l => { l = String(l || '').trim().toLowerCase(); return SCRIPT_OF[l] ? l : LANG_CODE[l] || l; };
+// offsets inside a Unicode Indic block (the blocks share one layout)
+const CONS = { k: 0x15, kh: 0x16, g: 0x17, gh: 0x18, 'ṅ': 0x19, c: 0x1A, ch: 0x1B, j: 0x1C, jh: 0x1D, 'ñ': 0x1E,
+  'ṭ': 0x1F, 'ṭh': 0x20, 'ḍ': 0x21, 'ḍh': 0x22, 'ṇ': 0x23, t: 0x24, th: 0x25, d: 0x26, dh: 0x27, n: 0x28,
+  p: 0x2A, ph: 0x2B, b: 0x2C, bh: 0x2D, m: 0x2E, y: 0x2F, r: 0x30, l: 0x32, 'ḷ': 0x33, v: 0x35, w: 0x35,
+  'ś': 0x36, 'ṣ': 0x37, sh: 0x37, s: 0x38, h: 0x39, 'ṛ': 0x5C, 'ṛh': 0x5D, 'ẏ': 0x5F, 'ṯ': 0x4E };
+const VOW = { a: [0x05, 0], 'ā': [0x06, 0x3E], i: [0x07, 0x3F], 'ī': [0x08, 0x40], u: [0x09, 0x41], 'ū': [0x0A, 0x42],
+  'r̥': [0x0B, 0x43], 'ṝ': [0x0B, 0x43], e: [0x0F, 0x47], 'ē': [0x0F, 0x47], ai: [0x10, 0x48], o: [0x13, 0x4B], 'ō': [0x13, 0x4B], au: [0x14, 0x4C] };
+const MARK = { 'ṃ': 0x02, 'ṁ': 0x02, 'm̐': 0x01, '\u0303': 0x01, 'ḥ': 0x03 };
+const TOKENS = [...Object.keys(CONS), ...Object.keys(VOW), ...Object.keys(MARK)].sort((x, y) => y.length - x.length);
+const KEEP = new Set(['vol', 'volume', 'part', 'pt', 'no', 'ed', 'edn', 'edition', 'and', 'the', 'of', 'in', 'by', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii']);
+function wordToScript(w, base, lang) {
+  const lw = w.toLowerCase();
+  if (KEEP.has(lw) || /[fqxz]/.test(lw)) return w;
+  let out = '', i = 0, afterCons = false;
+  const ch = o => {
+    if (base === 0x0980) { if (o === 0x35) o = lang === 'as' ? 0xF1 : 0x2C; if (o === 0x30 && lang === 'as') o = 0xF0; if (o === 0x4E) return '\u09CE'; }
+    else if (o === 0x4E) o = 0x24;
+    if (o === 0x5F && base === 0x0B00) o = 0x5F;
+    if (o === 0x5F && base !== 0x0980 && base !== 0x0B00) o = 0x2F;
+    return String.fromCharCode(base + o);
+  };
+  while (i < lw.length) {
+    const tok = TOKENS.find(t => lw.startsWith(t, i));
+    if (!tok) { if (/[a-z]/.test(lw[i])) return w; out += lw[i]; i++; afterCons = false; continue; }
+    i += tok.length;
+    if (CONS[tok] != null) {
+      if (afterCons) out += ch(0x4D);
+      out += ch(CONS[tok]); afterCons = CONS[tok] !== 0x4E;
+    } else if (VOW[tok]) {
+      out += afterCons ? (VOW[tok][1] ? ch(VOW[tok][1]) : '') : ch(VOW[tok][0]); afterCons = false;
+    } else { out += ch(MARK[tok]); afterCons = false; }
+  }
+  return out;
+}
+// Romanised -> native script. Returns '' when it can't be done safely.
+function toScript(s, lang) {
+  lang = langCode(lang); const base = SCRIPT_OF[lang];
+  if (!base || typeof s !== 'string' || !s || INDIC_RE.test(s)) return '';
+  s = s.normalize('NFC').replace(/[ãĩũẽõ]/g, c => c.normalize('NFD'));
+  return s.replace(/[\p{L}\p{M}]+/gu, w => wordToScript(w, base, lang)).normalize('NFC');
+}
+// Native script -> plain English letters (for searching "taranath" and finding তারানাথ).
+const LAT_CONS = Object.fromEntries(Object.entries(CONS).filter(([k]) => !['w', 'sh', 'ẏ', 'ṯ', 'ṛ', 'ṛh'].includes(k)).map(([k, o]) => [o, k]));
+Object.assign(LAT_CONS, { 0x36: 'sh', 0x37: 'sh', 0x1A: 'ch', 0x1B: 'chh', 0x5C: 'r', 0x5D: 'rh', 0x5F: 'y', 0xF0: 'r', 0xF1: 'w', 0x4E: 't', 0x59: 'k', 0x5A: 'kh', 0x5B: 'g', 0x5E: 'f' });
+const LAT_IND = {}, LAT_SIGN = {};
+for (const [k, [ind, sign]] of Object.entries(VOW)) { if (!(ind in LAT_IND) || k.length < LAT_IND[ind].length) LAT_IND[ind] = k; if (sign && !(sign in LAT_SIGN)) LAT_SIGN[sign] = k; }
+function toLatin(s) {
+  if (typeof s !== 'string' || !INDIC_RE.test(s)) return '';
+  s = s.normalize('NFC'); let out = '';
+  const cp = [...s];
+  for (let i = 0; i < cp.length; i++) {
+    const c = cp[i].codePointAt(0);
+    if (c < 0x0900 || c > 0x0DFF) { out += cp[i]; continue; }
+    const o = (c - 0x0900) % 0x80;
+    let nk = false;
+    if (cp[i + 1] && (cp[i + 1].codePointAt(0) - 0x0900) % 0x80 === 0x3C) { i++; nk = true; } // nukta
+    if (LAT_CONS[o] != null) {
+      out += nk && o === 0x21 ? 'r' : nk && o === 0x22 ? 'rh' : LAT_CONS[o];
+      const n = cp[i + 1] ? (cp[i + 1].codePointAt(0) - 0x0900) % 0x80 : -1;
+      const nIndic = cp[i + 1] && INDIC_RE.test(cp[i + 1]);
+      if (!nIndic || (n !== 0x4D && !(n in LAT_SIGN))) out += 'a';
+    } else if (o in LAT_SIGN) out += LAT_SIGN[o];
+    else if (o in LAT_IND) out += LAT_IND[o];
+    else if (o === 0x02 || o === 0x19) out += 'ng';
+    else if (o === 0x01) out += 'n';
+    else if (o === 0x03) out += 'h';
+    else if (o >= 0x66 && o <= 0x6F) out += String(o - 0x66);
+  }
+  return plain(out);
+}
 const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -85,7 +162,9 @@ function coverURL(b) {
 }
 function dropURL(id) { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } }
 function indexBook(b) {
-  b._s = norm([b.title, b.subtitle, (b.authors || []).join(' '), b.isbn, b.isbn10, b.publisher, b.year,
+  const lat = [b.title, b.subtitle, (b.authors || []).join(' '), b.publisher].map(toLatin).join(' ');
+  b._s = norm([b.title, b.subtitle, (b.authors || []).join(' '), b.isbn, b.isbn10, b.publisher, b.year, lat,
+    b.latin?.title, (b.latin?.authors || []).join(' '),
     (b.tags || []).join(' '), (b.categories || []).join(' '), b.shelf, b.notes, b.lentTo, STATUS_LABEL[b.status]].join(' | '));
   return b;
 }
@@ -252,7 +331,8 @@ async function fromWeb(isbn) {
   if (!lookupUrl()) return null;
   const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 20000);
   if (!d || !d.title) return null;
-  return { title: d.title, subtitle: d.altTitle || '', authors: d.authors || [], publisher: d.publisher || '', pages: d.pages || '',
+  return { title: d.title, subtitle: d.subtitle || '', authors: d.authors || [], publisher: d.publisher || '', pages: d.pages || '',
+    latinTitle: d.latinTitle || '', latinAuthors: d.latinAuthors || [],
     coverUrl: d.image ? `${lookupUrl()}/img?u=${encodeURIComponent(d.image)}` : '', source: d.source || '' };
 }
 async function lookup(isbn) {
@@ -262,7 +342,7 @@ async function lookup(isbn) {
   if (!ol.value && !gb.value && !wb.value) return null;
   const has = v => v && (!Array.isArray(v) || v.length);
   const pick = k => has(a[k]) ? a[k] : has(g[k]) ? g[k] : w[k];
-  return {
+  const r = {
     title: pick('title'), subtitle: pick('subtitle'), authors: pick('authors') || [],
     publisher: pick('publisher'), year: pick('year'), pages: pick('pages'), language: g.language || a.language,
     categories: pick('categories') || [],
@@ -270,6 +350,26 @@ async function lookup(isbn) {
     source: w.source && !ol.value && !gb.value ? w.source : '',
     coverCandidates: [a.coverUrl, g.coverUrl, w.coverUrl, `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`].filter(Boolean)
   };
+  return nativeScript(r, w);
+}
+// Indian-language books: keep title and authors in the book's own script, with an English-letter copy for search.
+const marked = s => /[\u0300-\u036f]/.test(String(s || '').normalize('NFD').replace(/[^A-Za-z\u0300-\u036f]/g, ''));
+function nativeScript(r, w = {}) {
+  const code = langCode(r.language) || (/[\u0980-\u09FF]/.test(w.title || '') ? 'bn' : /[\u0900-\u097F]/.test(w.title || '') ? 'hi' : '');
+  if (code && LANG_NAME[code]) r.language = LANG_NAME[code];
+  const romanTitle = INDIC_RE.test(r.title || '') ? '' : r.title, romanAuthors = (r.authors || []).filter(x => !INDIC_RE.test(x));
+  const conv = SCRIPT_OF[code] && marked([r.title, ...(r.authors || [])].join(' '));
+  const cv = v => conv && marked(v) ? toScript(v, code) || v : v;
+  if (INDIC_RE.test(w.title || '') && w.title !== r.title) r.title = w.title;
+  else r.title = cv(r.title);
+  if (r.subtitle && !INDIC_RE.test(r.subtitle) && conv) r.subtitle = cv(r.subtitle);
+  if (r.subtitle === r.title) r.subtitle = '';
+  if ((w.authors || []).some(x => INDIC_RE.test(x))) r.authors = w.authors;
+  else r.authors = (r.authors || []).map(cv);
+  if (marked(r.publisher) && conv) r.publisher = cv(r.publisher);
+  const latTitle = plain(w.latinTitle || romanTitle || ''), latAuthors = plain(w.latinAuthors?.length ? w.latinAuthors : romanAuthors);
+  r.latin = INDIC_RE.test(r.title + (r.authors || []).join('')) ? { title: latTitle, authors: latAuthors } : null;
+  return r;
 }
 // Try to download the cover so it works offline; fall back to remote URL.
 async function fetchCover(cands) {
@@ -360,7 +460,7 @@ async function runLookup(isbnRaw) {
     }
     const set = (k, v) => { v = PLAIN_FIELDS.includes(k) ? plain(v) : v; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
     ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'description'].forEach(k => set(k, r[k]));
-    editing.categories = r.categories;
+    editing.categories = r.categories; editing.latin = r.latin || null;
     if (!$('f_tags').value && r.categories.length) $('f_tags').value = r.categories.slice(0, 3).join(', ');
     $('lookupMsg').textContent = 'Found it. Fetching the cover…'; updateCoverPreview();
     if (!(draftCover instanceof Blob) && !(editing.cover instanceof Blob && draftCover === undefined)) {
@@ -421,6 +521,7 @@ function openDetail(id) {
       <div>
         <h3>${esc(b.title)}</h3>
         ${b.subtitle ? `<p class="sub">${esc(b.subtitle)}</p>` : ''}
+        ${b.latin?.title && INDIC_RE.test(b.title) ? `<p class="sub latin">${esc(b.latin.title)}${b.latin.authors?.length ? ' · ' + esc(b.latin.authors.join(', ')) : ''}</p>` : ''}
         <div class="tags">${(b.authors || []).map(a => `<button class="tag" data-q="${esc(a)}">${esc(a)}</button>`).join('')}</div>
         ${b.rating ? `<div class="stars" aria-label="${b.rating} stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}
         <div class="qs">${STATUSES.slice(1, 4).map(([k, l]) => `<button class="btn ${b.status === k ? 'solid' : ''}" data-set="${k}">${l}</button>`).join('')}</div>
@@ -878,6 +979,31 @@ addEventListener('offline', () => syncStatus(ls.get('driveOn', false) ? 'Offline
 setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 120000); // pick up changes from other devices
 $('syncBannerBtn').addEventListener('click', () => runSync(true));
 
+// One-time: books saved earlier in English letters (Taranatha tantrika samagra) get their own script back,
+// unless the title or author was edited by hand.
+async function nativeScriptMigration() {
+  if (!googleKey() || !navigator.onLine) return;
+  const done = new Set(ls.get('scriptChecked', []));
+  const todo = books.filter(b => b.isbn && !done.has(b.isbn) && SCRIPT_OF[langCode(b.language)] && !INDIC_RE.test(b.title || ''));
+  if (!todo.length) return;
+  const fixed = [];
+  for (const b of todo) {
+    try {
+      done.add(b.isbn);
+      const g = await fromGoogle(b.isbn); if (!g || !marked(g.title)) continue;
+      const r = nativeScript({ ...g, publisher: g.publisher || '' });
+      if (!INDIC_RE.test(r.title)) continue;
+      if (plain(g.title) === b.title) b.title = r.title;
+      if (JSON.stringify(plain(g.authors)) === JSON.stringify(b.authors || [])) b.authors = r.authors;
+      if (!INDIC_RE.test(b.title)) continue;
+      b.latin = r.latin; b.language = r.language; b.updatedAt = Date.now(); indexBook(b);
+      const { _s, ...rec } = b; fixed.push(rec);
+    } catch { done.delete(b.isbn); break; } // offline or quota: try again next time
+  }
+  ls.set('scriptChecked', [...done]);
+  try { if (fixed.length) { await db.putMany(fixed); render(); scheduleSync(); } } catch {}
+}
+
 /* ---------- Boot ---------- */
 (async () => {
   try { books = (await db.all()).map(indexBook); }
@@ -894,6 +1020,7 @@ $('syncBannerBtn').addEventListener('click', () => runSync(true));
     try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
   }
   render(); syncStatus(); runSync(false);
+  nativeScriptMigration();
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   const params = new URLSearchParams(location.search);
