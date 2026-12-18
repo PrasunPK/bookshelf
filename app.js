@@ -283,9 +283,9 @@ function toIsbn13(raw) {
 }
 
 /* ---------- Online lookup (Open Library + Google Books) ---------- */
-async function getJSON(url, ms = 9000) {
+async function getJSON(url, ms = 9000, opt = {}) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
-  try { const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+  try { const r = await fetch(url, { signal: c.signal, ...opt }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
   finally { clearTimeout(t); }
 }
 async function fromOpenLibrary(isbn) {
@@ -329,7 +329,7 @@ async function fromGoogle(isbn) {
 const lookupUrl = () => (window.BOOKSHELF_CONFIG?.lookupUrl || '').replace(/\/+$/, '');
 async function fromWeb(isbn) {
   if (!lookupUrl()) return null;
-  const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 20000);
+  const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 25000, { cache: 'no-store' });
   if (!d || !d.title) return null;
   // older helper version: Latin title + Bengali altTitle
   if (d.altTitle && !d.latinTitle && /[\u0900-\u0DFF]/.test(d.altTitle)) { d.latinTitle = d.title; d.title = d.altTitle; }
