@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Cormorant+Garamond:wght@500;600;700&family=Noto+Serif+Bengali:wght@500;600;700&family=Noto+Sans+Bengali:wght@400;500;600&family=Noto+Serif+Devanagari:wght@500;600&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -232,7 +232,6 @@
         <div class="coverbtns">
           <label class="btn">Take photo<input id="coverCam" type="file" accept="image/*" capture="environment" hidden></label>
           <label class="btn">Choose image<input id="coverPick" type="file" accept="image/*" hidden></label>
-          <button type="button" class="btn solid" id="coverRead" hidden>Read details from cover</button>
           <button type="button" class="btn" id="coverLinkBtn">Image link</button>
           <button type="button" class="btn ghost" id="coverRemove">Remove cover</button>
         </div>
@@ -328,8 +327,6 @@
     <h3>Book lookup</h3>
     <p class="note">Lookups use Open Library and Google Books. Google Books knows far more titles (including Indian books) but needs a free API key: Google Cloud Console › enable “Books API” › Credentials › Create API key. Paste it here.</p>
     <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Paste key (starts with AIza…)"></label>
-    <p class="note">For books no database knows (many Bengali titles), a photo of the cover is read by Google Gemini (free tier). Key from aistudio.google.com › Get API key. It stays on this device only, so paste it on each phone or computer you use.</p>
-    <label>Gemini API key <input id="aikey" autocomplete="off" placeholder="Paste key (starts with AQ. or AIza…)"></label>
     <h3>Danger zone</h3>
     <button class="btn danger" id="wipeBtn">Delete all books on this device</button>
     <p class="note small">Bookshelf v1 · works offline · no account, no server.</p>
@@ -359,7 +356,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="config.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

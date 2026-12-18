@@ -412,7 +412,6 @@ function openEdit(b = null, preset = {}) {
 }
 function updateLentRow() { $('lentRow').hidden = $('f_status').value !== 'lent'; }
 function updateCoverPreview() {
-  coverReadBtn();
   let src = '';
   if (draftCover instanceof Blob) src = URL.createObjectURL(draftCover);
   else if (draftCover === undefined && editing.cover instanceof Blob) src = coverURL(editing);
@@ -423,64 +422,8 @@ function updateCoverPreview() {
 async function setCoverFile(file) {
   if (!file) return;
   draftCover = await shrink(file); updateCoverPreview();
-  if (aiKey() && !$('f_title').value.trim()) readCover(false);
 }
 
-/* ---------- Read details from a cover photo (Gemini, free tier) ---------- */
-// Works for any book, including Bengali ones no database knows: the photo itself is the source.
-const aiKey = () => (ls.get('aikey', '') || window.BOOKSHELF_CONFIG?.geminiKey || '').trim();
-const AI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
-const COVER_PROMPT = `This is a photo of a book's cover (front or back). Read the book's details exactly as printed.
-Keep every name in its original script (for a Bengali book, write Bengali letters); never translate.
-title_latin and authors_latin: the usual English spelling of the title and authors (e.g. "Taranath Tantrik Samagra", "Bibhutibhushan Bandyopadhyay").
-language: ISO 639-1 code of the book's language. isbn: digits only, if printed. Leave anything you cannot see empty; do not guess.`;
-const COVER_SCHEMA = { type: 'OBJECT', properties: {
-  title: { type: 'STRING' }, subtitle: { type: 'STRING' }, authors: { type: 'ARRAY', items: { type: 'STRING' } },
-  publisher: { type: 'STRING' }, year: { type: 'STRING' }, language: { type: 'STRING' }, isbn: { type: 'STRING' },
-  title_latin: { type: 'STRING' }, authors_latin: { type: 'ARRAY', items: { type: 'STRING' } } },
-  required: ['title', 'subtitle', 'authors', 'publisher', 'year', 'language', 'isbn', 'title_latin', 'authors_latin'] };
-const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
-async function askCover(blob) {
-  const img = await shrink(blob, 1400, 0.85);
-  const body = JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToB64(img) } }, { text: COVER_PROMPT }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: COVER_SCHEMA, temperature: 0 } });
-  let last = '';
-  for (const m of AI_MODELS) {
-    const c = new AbortController(); const t = setTimeout(() => c.abort(), 40000);
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(aiKey())}`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: c.signal });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { last = j.error?.message || 'HTTP ' + r.status; if ([404, 429, 500, 503].includes(r.status)) continue; throw new Error(last); }
-      const txt = j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-      return JSON.parse(txt);
-    } catch (e) { if (e.name === 'AbortError' || e instanceof TypeError || e instanceof SyntaxError) { last = e.name === 'AbortError' ? 'timed out' : e.message; continue; } throw e; }
-    finally { clearTimeout(t); }
-  }
-  throw new Error(last || 'no model answered');
-}
-function coverReadBtn() { $('coverRead').hidden = !(aiKey() && (draftCover instanceof Blob || (draftCover === undefined && editing?.cover instanceof Blob))); }
-async function readCover(overwrite) {
-  const blob = draftCover instanceof Blob ? draftCover : editing?.cover;
-  if (!(blob instanceof Blob) || !aiKey()) return;
-  if (!navigator.onLine) { $('lookupMsg').textContent = 'You are offline, so the cover can’t be read now.'; return; }
-  $('coverRead').disabled = true; $('lookupMsg').textContent = 'Reading the cover… this can take about 20 seconds.';
-  try {
-    const d = await askCover(blob);
-    if (!d || !d.title) { $('lookupMsg').textContent = 'Couldn’t read a title from that photo. Try a sharper, straight-on shot of the front cover.'; return; }
-    const r = nativeScript({ title: d.title, subtitle: d.subtitle, authors: d.authors || [], publisher: d.publisher, language: d.language });
-    const put = (k, v) => { if (v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (overwrite || !$('f_' + k).value.trim()) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
-    ['title', 'subtitle', 'authors', 'publisher', 'language'].forEach(k => put(k, r[k]));
-    put('year', (String(d.year || '').match(/\d{4}/) || [])[0]);
-    const isbn = String(d.isbn || '').replace(/\D/g, ''); if (/^(\d{10}|\d{13})$/.test(isbn)) put('isbn', toIsbn13(isbn));
-    if (INDIC_RE.test(r.title + r.authors.join(''))) editing.latin = { title: plain(d.title_latin || ''), authors: plain(d.authors_latin || []) };
-    updateCoverPreview();
-    $('lookupMsg').textContent = 'Details read from the cover photo. Check them and tap Save.';
-  } catch (e) {
-    $('lookupMsg').textContent = /API key|PERMISSION|referer|referrer/i.test(e.message)
-      ? 'The cover reader’s key was refused (' + e.message + ').' : 'Couldn’t read the cover (' + e.message + '). You can fill it in by hand.';
-  } finally { $('coverRead').disabled = false; }
-}
 
 function webSearchHint(isbn) {
   const a = document.createElement('a');
@@ -501,9 +444,8 @@ async function runLookup(isbnRaw) {
         ? 'Not found in Open Library. Google Books (which knows far more books, including Indian titles) needs a free API key: add it under Settings › Book lookup, then tap Look up again.'
         : lookupNote === 'badkey'
         ? 'Google Books refused the request. Check the API key under Settings › Book lookup (Books API enabled, website restriction includes this site).'
-        : aiKey() ? 'Not in the book databases. Tap “Take photo” and snap the front cover: the title, author and publisher will be read from it.'
         : 'No match in the free book databases.';
-      if (!aiKey()) { $('lookupMsg').append(' Tip: add your Gemini key under Settings › Book lookup, and the details can be read from a photo of the cover.'); webSearchHint(isbn); }
+      webSearchHint(isbn);
       return;
     }
     const set = (k, v) => { v = PLAIN_FIELDS.includes(k) ? plain(v) : v; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
@@ -952,7 +894,7 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('aikey').value = ls.get('aikey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 $('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
@@ -1005,8 +947,6 @@ $('detailBody').addEventListener('click', e => {
 
 $('setClose').addEventListener('click', () => $('setDlg').close());
 $('gkey').addEventListener('change', e => ls.set('gkey', e.target.value.trim()));
-$('aikey').addEventListener('change', e => ls.set('aikey', e.target.value.trim()));
-$('coverRead').addEventListener('click', () => readCover(true));
 $('exportJson').addEventListener('click', exportJson);
 $('exportCsv').addEventListener('click', exportCsv);
 $('importFile').addEventListener('change', e => { importJson(e.target.files[0]); e.target.value = ''; });
