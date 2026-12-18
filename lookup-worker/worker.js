@@ -37,7 +37,9 @@ export default {
         for (const [name, u, parse] of SEARCHES) {
           const r = await fetch(u(isbn), { headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' } }).catch(e => ({ status: 'ERR ' + e.message, text: async () => '' }));
           const t = await r.text();
-          out[name] = { status: r.status, bytes: t.length, results: parse(t).length, head: t.slice(0, 300) };
+          const res = parse(t);
+          out[name] = { status: r.status, bytes: t.length, results: res.length, withIsbn: res.filter(x => (x.title + x.snippet + x.url).includes(isbn)).length,
+            top: res.slice(0, 6).map(x => x.title.slice(0, 70) + ' | ' + x.url.slice(0, 70)), head: res.length ? '' : t.slice(0, 300) };
         }
         return json(out, 200, cors);
       }
@@ -157,10 +159,12 @@ function parseBingRss(xml) {
   }
   return out;
 }
-const SEARCHES = [
-  ['bing', isbn => `https://www.bing.com/search?q=${isbn}&setlang=en-IN&cc=IN`, x => parseBing(x)],
-  ['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]
-];
+const QUERIES = [isbn => isbn, isbn => `isbn ${isbn} book`, isbn => `"${isbn}"`];
+const SEARCHES = [];
+for (const q of QUERIES) {
+  SEARCHES.push(['bing ' + q('X'), isbn => `https://www.bing.com/search?q=${encodeURIComponent(q(isbn))}&setlang=en-IN&cc=IN&mkt=en-IN`, x => parseBing(x)]);
+}
+SEARCHES.push(['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]);
 function parseBing(html) {
   const out = [];
   for (const block of html.split(/<li class="b_algo"/).slice(1)) {
