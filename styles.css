@@ -270,3 +270,9 @@ textarea{resize:vertical}
 @media(min-width:600px){.cover .ph span{font-size:20px}}
 @media(max-width:520px){.btn.violet,.btn.outline{min-height:54px;padding:0 30px;font-size:18px}.cta{gap:12px}.flick{display:none}}
 .scanbar label{margin:0;flex-direction:row;font-size:14px;color:#fff}
+.syncbox{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+.syncstate{margin:0 0 6px;font-weight:600}
+.adv{margin-top:12px;font-size:14px;color:var(--muted)}
+.adv summary{cursor:pointer;margin-bottom:10px}
+.avatar{position:relative}
+.avatar.synced::after{content:"";position:absolute;right:1px;bottom:1px;width:12px;height:12px;border-radius:50%;background:#3ddc97;border:2px solid var(--bg)}

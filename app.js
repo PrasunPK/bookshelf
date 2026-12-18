@@ -364,8 +364,8 @@ async function saveEdit(ev) {
     rating: +v.rating || 0, copies: Math.max(1, parseInt(v.copies) || 1),
     updatedAt: Date.now()
   };
-  if (draftCover instanceof Blob) { b.cover = draftCover; b.coverUrl = ''; }
-  else if (draftCover === null) { b.cover = null; b.coverUrl = ''; }
+  if (draftCover instanceof Blob) { b.cover = draftCover; b.coverUrl = ''; b.coverVer = Date.now(); }
+  else if (draftCover === null) { b.cover = null; b.coverUrl = ''; b.coverVer = Date.now(); }
   else b.coverUrl = draftCoverUrl || b.coverUrl || '';
   delete b._s;
   if (isbn && !books.some(x => x.id === b.id)) {
@@ -380,6 +380,7 @@ async function saveEdit(ev) {
   if (b.shelf) ls.set('lastShelf', b.shelf);
   $('editDlg').close(); render();
   toast(i >= 0 ? 'Saved' : `Added “${b.title}”`);
+  scheduleSync();
 }
 
 /* ---------- Detail ---------- */
@@ -411,7 +412,7 @@ function openDetail(id) {
 async function quickStatus(k) {
   const b = books.find(x => x.id === detailId); if (!b) return;
   b.status = k; b.updatedAt = Date.now();
-  const { _s, ...rec } = b; await db.put(rec); indexBook(b); render(); openDetail(b.id);
+  const { _s, ...rec } = b; await db.put(rec); indexBook(b); render(); openDetail(b.id); scheduleSync();
 }
 
 /* ---------- Scanner ---------- */
@@ -544,6 +545,129 @@ function handleScanned(code) {
   runLookup(isbn);
 }
 
+/* ---------- Google Drive sync ----------
+   Browser-only: Google sign-in (GIS token client) + Drive's hidden "appDataFolder" for this app.
+   library.json holds the catalog; each cover is its own file cover-<id>.jpg. No server. */
+const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const sync = { token: null, exp: 0, busy: false, again: false, timer: null, client: null };
+const clientId = () => (ls.get('gclient', '') || window.BOOKSHELF_CONFIG?.googleClientId || '').trim();
+const tombs = () => ls.get('tombstones', {});
+function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
+const coverVer = b => b.coverVer || (b.cover instanceof Blob ? 1 : 0);
+(() => { const t = ls.get('driveToken', null); if (t && t.exp > Date.now() + 60000) { sync.token = t.token; sync.exp = t.exp; } })();
+
+function syncStatus(text) {
+  if (text) ls.set('syncStatus', text);
+  const on = ls.get('driveOn', false);
+  $('syncState').textContent = on ? (ls.get('syncStatus', '') || 'Connected') : 'Not connected. Your books are only on this device.';
+  $('syncConnect').hidden = on; $('syncNow').hidden = !on; $('syncOff').hidden = !on;
+  $('avatar').classList.toggle('synced', on);
+}
+async function getToken(interactive) {
+  if (sync.token && sync.exp > Date.now() + 60000) return sync.token;
+  if (!interactive) return null;
+  if (!clientId()) throw new Error('Add the Google sign-in Client ID in Settings first.');
+  if (!window.google?.accounts?.oauth2) await loadScript('https://accounts.google.com/gsi/client');
+  return new Promise((res, rej) => {
+    sync.client = google.accounts.oauth2.initTokenClient({
+      client_id: clientId(), scope: SCOPE,
+      callback: r => {
+        if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || 'Sign-in cancelled'));
+        sync.token = r.access_token; sync.exp = Date.now() + (r.expires_in || 3600) * 1000;
+        ls.set('driveToken', { token: sync.token, exp: sync.exp }); res(sync.token);
+      },
+      error_callback: e => rej(new Error(e?.type === 'popup_closed' ? 'Sign-in window was closed' : (e?.message || 'Sign-in failed')))
+    });
+    sync.client.requestAccessToken({ prompt: ls.get('driveOn', false) ? '' : 'consent' });
+  });
+}
+async function gfetch(url, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + sync.token } });
+  if (r.status === 401) { sync.token = null; ls.set('driveToken', null); throw Object.assign(new Error('Google sign-in expired'), { auth: true }); }
+  if (!r.ok) throw new Error('Drive error ' + r.status);
+  return r;
+}
+async function listFiles() {
+  const out = []; let page = '';
+  do {
+    const r = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name)${page ? '&pageToken=' + page : ''}`)).json();
+    out.push(...r.files); page = r.nextPageToken || '';
+  } while (page);
+  return out;
+}
+async function putFile(name, blob, id) {
+  if (id) return (await (await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id`, { method: 'PATCH', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: await blob.arrayBuffer() })).json()).id;
+  const bd = 'bookshelf' + Math.random().toString(36).slice(2), type = blob.type || 'application/octet-stream';
+  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: ['appDataFolder'] })}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,
+    await blob.arrayBuffer(), `\r\n--${bd}--`]);
+  return (await (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${bd}` }, body: await body.arrayBuffer() })).json()).id;
+}
+async function runSync(interactive = false) {
+  if (sync.busy) { sync.again = true; return; }
+  if (!ls.get('driveOn', false) && !interactive) return;
+  sync.busy = true; $('syncNow').disabled = true;
+  try {
+    if (!(await getToken(interactive))) { syncStatus('Tap “Sync now” to sign in again.'); return; }
+    ls.set('driveOn', true); syncStatus('Syncing…');
+    const files = await listFiles(), byName = Object.fromEntries(files.map(f => [f.name, f.id]));
+    const remote = byName['library.json'] ? await (await gfetch(`${DRIVE}/files/${byName['library.json']}?alt=media`)).json() : { books: [], tombstones: {} };
+    const T = { ...remote.tombstones }; for (const [id, t] of Object.entries(tombs())) T[id] = Math.max(T[id] || 0, t);
+    const R = Object.fromEntries((remote.books || []).map(b => [b.id, b])), L = Object.fromEntries(books.map(b => [b.id, b]));
+    const out = [], toPut = [], toDel = [];
+    let down = 0, up = 0;
+    for (const id of new Set([...Object.keys(R), ...Object.keys(L)])) {
+      const l = L[id], r = R[id];
+      const newest = Math.max(l?.updatedAt || l?.addedAt || 0, r?.updatedAt || r?.addedAt || 0);
+      if (T[id] && T[id] >= newest) { if (l) toDel.push(id); if (byName['cover-' + id + '.jpg']) gfetch(`${DRIVE}/files/${byName['cover-' + id + '.jpg']}`, { method: 'DELETE' }).catch(() => {}); continue; }
+      const useRemote = r && (!l || (r.updatedAt || 0) > (l.updatedAt || 0));
+      if (useRemote) {
+        const { _s, ...rec } = { ...r, cover: l?.cover ?? null };
+        const fid = byName['cover-' + id + '.jpg'];
+        if (coverVer(r) !== (l ? coverVer(l) : -1) || (r.coverVer && !(rec.cover instanceof Blob) && fid)) {
+          rec.cover = fid && r.coverVer ? await (await gfetch(`${DRIVE}/files/${fid}?alt=media`)).blob() : null;
+        }
+        toPut.push(rec); down++;
+        const { cover, ...meta } = rec; out.push(meta);
+      } else {
+        const { _s, cover, ...meta } = l;
+        meta.coverVer = coverVer(l);
+        const fid = byName['cover-' + id + '.jpg'];
+        if (cover instanceof Blob && (!fid || !r || meta.coverVer !== coverVer(r))) { await putFile('cover-' + id + '.jpg', cover, fid); up++; }
+        if (!(cover instanceof Blob) && fid && (!r || meta.coverVer !== coverVer(r))) gfetch(`${DRIVE}/files/${fid}`, { method: 'DELETE' }).catch(() => {});
+        if (!r || (l.updatedAt || 0) > (r.updatedAt || 0)) up++;
+        out.push(meta);
+      }
+    }
+    if (toPut.length) await db.putMany(toPut);
+    for (const id of toDel) { await db.del(id); dropURL(id); }
+    if (toPut.length || toDel.length) {
+      toPut.forEach(b => dropURL(b.id));
+      books = (await db.all()).map(indexBook); render();
+    }
+    // Keep tombstones for 180 days.
+    const keep = Date.now() - 180 * 864e5; for (const k in T) if (T[k] < keep) delete T[k];
+    ls.set('tombstones', T);
+    await putFile('library.json', new Blob([JSON.stringify({ app: 'bookshelf', version: 1, savedAt: Date.now(), books: out, tombstones: T })], { type: 'application/json' }), byName['library.json']);
+    const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    updateStorageInfo();
+    syncStatus(`Synced with Google Drive at ${when} · ${out.length} book${out.length === 1 ? '' : 's'}`);
+    if (interactive || down) toast(down ? `Synced: ${down} update${down === 1 ? '' : 's'} from Drive` : 'Synced with Google Drive');
+  } catch (e) {
+    syncStatus(e.auth ? 'Google sign-in expired. Tap “Sync now”.' : 'Sync failed: ' + e.message);
+    if (interactive) toast(e.message, 4000);
+  } finally {
+    sync.busy = false; $('syncNow').disabled = false;
+    if (sync.again) { sync.again = false; runSync(false); }
+  }
+}
+function scheduleSync() { if (!ls.get('driveOn', false)) return; clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 2500); }
+function disconnectDrive() {
+  try { if (sync.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(sync.token, () => {}); } catch {}
+  sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', ''); syncStatus();
+  toast('Disconnected. Your Drive copy is kept; books stay on this device.');
+}
+
 /* ---------- Backup ---------- */
 const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.onerror = () => r(''); f.readAsDataURL(b); });
 async function dataURLToBlob(u) { try { return await (await fetch(u)).blob(); } catch { return null; } }
@@ -589,7 +713,9 @@ async function importJson(file) {
       if (coverData) rec.cover = await dataURLToBlob(coverData);
       recs.push(rec); cur ? updated++ : added++;
     }
+    recs.forEach(r => { if (r.cover instanceof Blob && !r.coverVer) r.coverVer = r.updatedAt || Date.now(); });
     await db.putMany(recs);
+    scheduleSync();
     urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
     books = (await db.all()).map(indexBook); render(); updateStorageInfo();
     toast(`Restored: ${added} added, ${updated} updated`, 3500);
@@ -619,7 +745,7 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+const openSettings = () => { $('gkey').value = ls.get('gkey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 $('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
@@ -649,7 +775,7 @@ $('coverPick').addEventListener('change', e => { setCoverFile(e.target.files[0])
 $('coverRemove').addEventListener('click', () => { draftCover = null; draftCoverUrl = ''; updateCoverPreview(); });
 $('deleteBtn').addEventListener('click', async () => {
   if (!(await confirmBox(`Delete “${editing.title}” from your library?`, 'Delete'))) return;
-  await db.del(editing.id); dropURL(editing.id);
+  await db.del(editing.id); dropURL(editing.id); addTomb([editing.id]); scheduleSync();
   books = books.filter(b => b.id !== editing.id);
   $('editDlg').close(); if ($('detailDlg').open) $('detailDlg').close(); render(); toast('Deleted');
 });
@@ -669,17 +795,24 @@ $('importFile').addEventListener('change', e => { importJson(e.target.files[0]);
 $('wipeBtn').addEventListener('click', async () => {
   if (!books.length) return;
   if (!(await confirmBox(`Delete all ${books.length} books from this device? Save a backup first if you may want them back.`, 'Delete all'))) return;
+  addTomb(books.map(b => b.id)); scheduleSync();
   await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = []; render(); updateStorageInfo(); toast('All books deleted');
 });
 // Close sheets by tapping the dimmed backdrop.
 for (const id of ['detailDlg', 'setDlg', 'aboutDlg']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+$('syncConnect').addEventListener('click', () => runSync(true));
+$('syncNow').addEventListener('click', () => runSync(true));
+$('syncOff').addEventListener('click', disconnectDrive);
+$('gclient').addEventListener('change', e => ls.set('gclient', e.target.value.trim()));
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false); });
 
 /* ---------- Boot ---------- */
 (async () => {
   try { books = (await db.all()).map(indexBook); }
   catch (e) { toast('Storage is unavailable in this browser mode (private browsing?)', 6000); }
   applyTheme(document.documentElement.dataset.theme || 'dark'); applyName();
-  render();
+  render(); syncStatus(); runSync(false);
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   const params = new URLSearchParams(location.search);

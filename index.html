@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Cormorant+Garamond:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -295,6 +295,19 @@
     <p id="storageInfo" class="note"></p>
     <h3>You</h3>
     <label>Your name (shows as the initial in the top corner) <input id="userName" autocomplete="given-name" placeholder="Optional"></label>
+    <h3>Google Drive sync</h3>
+    <div class="syncbox">
+      <p id="syncState" class="syncstate"></p>
+      <p class="note">Keeps your books and covers in a private app folder in your own Google Drive, and syncs every phone or computer you connect. Free, no server.</p>
+      <div class="stack-btns">
+        <button class="btn solid" id="syncConnect">Connect Google Drive</button>
+        <button class="btn solid" id="syncNow" hidden>Sync now</button>
+        <button class="btn" id="syncOff" hidden>Disconnect</button>
+      </div>
+      <details class="adv"><summary>Sign-in setup</summary>
+        <label>Google sign-in Client ID <input id="gclient" autocomplete="off" placeholder="….apps.googleusercontent.com"></label>
+      </details>
+    </div>
     <h3>Backup</h3>
     <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
     <div class="stack-btns">
@@ -334,7 +347,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="config.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
