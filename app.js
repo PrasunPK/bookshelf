@@ -546,16 +546,18 @@ function handleScanned(code) {
 }
 
 /* ---------- Google Drive sync ----------
-   Browser-only: Google sign-in (GIS token client) + Drive's hidden "appDataFolder" for this app.
-   library.json holds the catalog; each cover is its own file cover-<id>.jpg. No server. */
+   Browser-only: Google sign-in (GIS token client) + a visible "Bookshelf" folder in My Drive
+   (drive.file scope: the app can only see files it created). Bookshelf/library.json holds the
+   catalog; covers are Bookshelf/Covers/cover-<id>.jpg. No server. */
 const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const FOLDER = 'application/vnd.google-apps.folder';
 const sync = { token: null, exp: 0, busy: false, again: false, timer: null, client: null };
 const clientId = () => (ls.get('gclient', '') || window.BOOKSHELF_CONFIG?.googleClientId || '').trim();
 const tombs = () => ls.get('tombstones', {});
 function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
 const coverVer = b => b.coverVer || (b.cover instanceof Blob ? 1 : 0);
-(() => { const t = ls.get('driveToken', null); if (t && t.exp > Date.now() + 60000) { sync.token = t.token; sync.exp = t.exp; } })();
+(() => { const t = ls.get('driveToken', null); if (t && t.scope === SCOPE && t.exp > Date.now() + 60000) { sync.token = t.token; sync.exp = t.exp; } })();
 
 function syncStatus(text) {
   if (text) ls.set('syncStatus', text);
@@ -575,7 +577,7 @@ async function getToken(interactive) {
       callback: r => {
         if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || 'Sign-in cancelled'));
         sync.token = r.access_token; sync.exp = Date.now() + (r.expires_in || 3600) * 1000;
-        ls.set('driveToken', { token: sync.token, exp: sync.exp }); res(sync.token);
+        ls.set('driveToken', { token: sync.token, exp: sync.exp, scope: SCOPE }); res(sync.token);
       },
       error_callback: e => rej(new Error(e?.type === 'popup_closed' ? 'Sign-in window was closed' : (e?.message || 'Sign-in failed')))
     });
@@ -592,18 +594,29 @@ async function gfetch(url, opts = {}) {
   }
   return r;
 }
-async function listFiles() {
+const q = x => encodeURIComponent(x);
+async function findAll(query) {
   const out = []; let page = '';
   do {
-    const r = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name)${page ? '&pageToken=' + page : ''}`)).json();
+    const r = await (await gfetch(`${DRIVE}/files?q=${q(query + ' and trashed=false')}&pageSize=1000&fields=nextPageToken,files(id,name)${page ? '&pageToken=' + page : ''}`)).json();
     out.push(...r.files); page = r.nextPageToken || '';
   } while (page);
   return out;
 }
-async function putFile(name, blob, id) {
+async function ensureFolder(name, parent) {
+  const hit = await findAll(`name='${name}' and mimeType='${FOLDER}' and '${parent}' in parents`);
+  if (hit[0]) return hit[0].id;
+  const r = await gfetch(`${DRIVE}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, parents: [parent] }) });
+  return (await r.json()).id;
+}
+async function folders() {
+  const root = await ensureFolder('Bookshelf', 'root');
+  return { root, covers: await ensureFolder('Covers', root) };
+}
+async function putFile(name, blob, id, parent) {
   if (id) return (await (await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id`, { method: 'PATCH', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: await blob.arrayBuffer() })).json()).id;
   const bd = 'bookshelf' + Math.random().toString(36).slice(2), type = blob.type || 'application/octet-stream';
-  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: ['appDataFolder'] })}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,
+  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parent] })}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,
     await blob.arrayBuffer(), `\r\n--${bd}--`]);
   return (await (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${bd}` }, body: await body.arrayBuffer() })).json()).id;
 }
@@ -614,7 +627,9 @@ async function runSync(interactive = false) {
   try {
     if (!(await getToken(interactive))) { syncStatus('Tap “Sync now” to sign in again.'); return; }
     ls.set('driveOn', true); syncStatus('Syncing…');
-    const files = await listFiles(), byName = Object.fromEntries(files.map(f => [f.name, f.id]));
+    const F = await folders();
+    const files = [...await findAll(`'${F.root}' in parents and mimeType!='${FOLDER}'`), ...await findAll(`'${F.covers}' in parents`)];
+    const byName = Object.fromEntries(files.map(f => [f.name, f.id]));
     const remote = byName['library.json'] ? await (await gfetch(`${DRIVE}/files/${byName['library.json']}?alt=media`)).json() : { books: [], tombstones: {} };
     const T = { ...remote.tombstones }; for (const [id, t] of Object.entries(tombs())) T[id] = Math.max(T[id] || 0, t);
     const R = Object.fromEntries((remote.books || []).map(b => [b.id, b])), L = Object.fromEntries(books.map(b => [b.id, b]));
@@ -637,7 +652,7 @@ async function runSync(interactive = false) {
         const { _s, cover, ...meta } = l;
         meta.coverVer = coverVer(l);
         const fid = byName['cover-' + id + '.jpg'];
-        if (cover instanceof Blob && (!fid || !r || meta.coverVer !== coverVer(r))) { await putFile('cover-' + id + '.jpg', cover, fid); up++; }
+        if (cover instanceof Blob && (!fid || !r || meta.coverVer !== coverVer(r))) { await putFile('cover-' + id + '.jpg', cover, fid, F.covers); up++; }
         if (!(cover instanceof Blob) && fid && (!r || meta.coverVer !== coverVer(r))) gfetch(`${DRIVE}/files/${fid}`, { method: 'DELETE' }).catch(() => {});
         if (!r || (l.updatedAt || 0) > (r.updatedAt || 0)) up++;
         out.push(meta);
@@ -652,7 +667,7 @@ async function runSync(interactive = false) {
     // Keep tombstones for 180 days.
     const keep = Date.now() - 180 * 864e5; for (const k in T) if (T[k] < keep) delete T[k];
     ls.set('tombstones', T);
-    await putFile('library.json', new Blob([JSON.stringify({ app: 'bookshelf', version: 1, savedAt: Date.now(), books: out, tombstones: T })], { type: 'application/json' }), byName['library.json']);
+    await putFile('library.json', new Blob([JSON.stringify({ app: 'bookshelf', version: 1, savedAt: Date.now(), books: out, tombstones: T })], { type: 'application/json' }), byName['library.json'], F.root);
     const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     updateStorageInfo();
     syncStatus(`Synced with Google Drive at ${when} · ${out.length} book${out.length === 1 ? '' : 's'}`);
