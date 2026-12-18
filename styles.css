@@ -280,3 +280,6 @@ textarea{resize:vertical}
 .syncbanner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 16px 0;padding:10px 10px 10px 16px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:14px}
 .syncbanner .btn{min-height:38px;border-radius:999px;flex:none}
 @media(min-width:900px){.syncbanner{margin:8px 0 0}}
+.linkrow{display:flex;gap:8px;margin:-8px 0 16px}
+.linkrow input{flex:1}
+#lookupMsg a{color:var(--violet-ink);font-weight:600}

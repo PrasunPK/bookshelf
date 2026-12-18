@@ -324,6 +324,12 @@ async function setCoverFile(file) {
   draftCover = await shrink(file); updateCoverPreview();
 }
 
+function webSearchHint(isbn) {
+  const a = document.createElement('a');
+  a.href = 'https://www.google.com/search?q=' + encodeURIComponent(isbn); a.target = '_blank'; a.rel = 'noopener';
+  a.textContent = 'Search the web for ' + isbn;
+  const m = $('lookupMsg'); m.append(' ', a, '. Copy the title and author from there, and use “Image link” or “Take photo” for the cover.');
+}
 async function runLookup(isbnRaw) {
   const isbn = toIsbn13(isbnRaw);
   if (!/^\d{13}$/.test(isbn)) { $('lookupMsg').textContent = 'That does not look like an ISBN (10 or 13 digits).'; return; }
@@ -337,7 +343,8 @@ async function runLookup(isbnRaw) {
         ? 'Not found in Open Library. Google Books (which knows far more books, including Indian titles) needs a free API key: add it under Settings › Book lookup, then tap Look up again.'
         : lookupNote === 'badkey'
         ? 'Google Books refused the request. Check the API key under Settings › Book lookup (Books API enabled, website restriction includes this site).'
-        : 'No match found online. Add a cover photo and fill in the details by hand.';
+        : 'No match in the free book databases.';
+      webSearchHint(isbn);
       return;
     }
     const set = (k, v) => { v = PLAIN_FIELDS.includes(k) ? plain(v) : v; if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) $('f_' + k).value = Array.isArray(v) ? v.join(', ') : v; };
@@ -812,6 +819,15 @@ $('f_status').addEventListener('change', updateLentRow);
 $('f_title').addEventListener('input', () => { if (!(draftCover instanceof Blob) && !draftCoverUrl && !(editing.cover instanceof Blob)) updateCoverPreview(); });
 $('coverCam').addEventListener('change', e => { setCoverFile(e.target.files[0]); e.target.value = ''; });
 $('coverPick').addEventListener('change', e => { setCoverFile(e.target.files[0]); e.target.value = ''; });
+$('coverLinkBtn').addEventListener('click', () => { $('coverLinkRow').hidden = !$('coverLinkRow').hidden; if (!$('coverLinkRow').hidden) $('coverLink').focus(); });
+$('coverLinkUse').addEventListener('click', async () => {
+  const u = $('coverLink').value.trim();
+  if (!/^https?:\/\//i.test(u)) { toast('Paste a link that starts with https://'); return; }
+  $('coverLinkUse').disabled = true;
+  const c = await fetchCover([u]);   // keeps a copy on the phone when the site allows it
+  if (c.blob) draftCover = c.blob; else { draftCover = undefined; draftCoverUrl = u; if (editing.cover instanceof Blob) editing.cover = null; }
+  $('coverLinkUse').disabled = false; $('coverLinkRow').hidden = true; $('coverLink').value = ''; updateCoverPreview();
+});
 $('coverRemove').addEventListener('click', () => { draftCover = null; draftCoverUrl = ''; updateCoverPreview(); });
 $('deleteBtn').addEventListener('click', async () => {
   if (!(await confirmBox(`Delete “${editing.title}” from your library?`, 'Delete'))) return;

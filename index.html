@@ -232,10 +232,15 @@
         <div class="coverbtns">
           <label class="btn">Take photo<input id="coverCam" type="file" accept="image/*" capture="environment" hidden></label>
           <label class="btn">Choose image<input id="coverPick" type="file" accept="image/*" hidden></label>
+          <button type="button" class="btn" id="coverLinkBtn">Image link</button>
           <button type="button" class="btn ghost" id="coverRemove">Remove cover</button>
         </div>
       </div>
 
+      <div id="coverLinkRow" class="linkrow" hidden>
+        <input id="coverLink" type="url" inputmode="url" placeholder="Paste a cover image link (long-press an image › Copy link)">
+        <button type="button" class="btn solid" id="coverLinkUse">Use</button>
+      </div>
       <label>Title <input id="f_title" name="title" required></label>
       <label>Subtitle <input id="f_subtitle" name="subtitle"></label>
       <label>Author(s) <input id="f_authors" name="authors" placeholder="Separate with commas"></label>
