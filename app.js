@@ -88,13 +88,13 @@ function lastName(b) { const a = (b.authors || [])[0] || '~'; return a.trim().sp
 function coverHTML(b) {
   const u = coverURL(b);
   if (u) return `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
-  return `<div class="ph" style="background:hsl(${hue(b.title)} 38% 34%)"><span>${esc(b.title)}</span><small>${esc((b.authors || [])[0] || '')}</small></div>`;
+  return `<div class="ph" style="--h:${hue(b.title)}"><span>${esc(b.title)}</span><small>${esc((b.authors || [])[0] || '')}</small></div>`;
 }
 
 function render() {
   const list = $('list'), items = filtered();
   list.className = ui.view;
-  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''}` : '';
+  $('count').textContent = books.length ? `${books.length} book${books.length > 1 ? 's' : ''} in your collection` : 'Your collection';
   $('empty').hidden = books.length > 0;
   const slice = items.slice(0, shown);
   list.innerHTML = slice.map(b => `
@@ -268,7 +268,7 @@ function updateCoverPreview() {
   else if (draftCover === undefined && editing.cover instanceof Blob) src = coverURL(editing);
   else if (draftCover !== null && draftCoverUrl) src = draftCoverUrl;
   $('coverPreview').innerHTML = src ? `<img src="${esc(src)}" alt="Cover">` :
-    `<div class="ph" style="background:hsl(${hue($('f_title').value)} 30% 40%)"><span>${esc($('f_title').value || 'No cover yet')}</span></div>`;
+    `<div class="ph" style="--h:${hue($('f_title').value)}"><span>${esc($('f_title').value || 'No cover yet')}</span></div>`;
 }
 async function setCoverFile(file) {
   if (!file) return;
