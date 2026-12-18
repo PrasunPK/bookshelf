@@ -1,6 +1,6 @@
 // Caches the app so it opens instantly and works offline. Bump VERSION when files change.
-const VERSION = 'bookshelf-v15';
-const SHELL = ['./', 'index.html', 'styles.css?v=15', 'app.js?v=15', 'config.js?v=15', 'manifest.webmanifest', 'vendor/barcode-detector.js', 'vendor/zxing_reader.wasm',
+const VERSION = 'bookshelf-v16';
+const SHELL = ['./', 'index.html', 'styles.css?v=16', 'app.js?v=16', 'config.js?v=16', 'manifest.webmanifest', 'vendor/barcode-detector.js', 'vendor/zxing_reader.wasm',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

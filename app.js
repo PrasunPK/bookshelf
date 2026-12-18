@@ -331,6 +331,8 @@ async function fromWeb(isbn) {
   if (!lookupUrl()) return null;
   const d = await getJSON(`${lookupUrl()}/lookup?isbn=${isbn}`, 20000);
   if (!d || !d.title) return null;
+  // older helper version: Latin title + Bengali altTitle
+  if (d.altTitle && !d.latinTitle && /[\u0900-\u0DFF]/.test(d.altTitle)) { d.latinTitle = d.title; d.title = d.altTitle; }
   return { title: d.title, subtitle: d.subtitle || '', authors: d.authors || [], publisher: d.publisher || '', pages: d.pages || '',
     latinTitle: d.latinTitle || '', latinAuthors: d.latinAuthors || [],
     coverUrl: d.image ? `${lookupUrl()}/img?u=${encodeURIComponent(d.image)}` : '', source: d.source || '' };
