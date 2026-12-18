@@ -189,11 +189,21 @@ function filtered() {
 }
 function lastName(b) { const a = (b.authors || [])[0] || '~'; return a.trim().split(/\s+/).pop(); }
 
+// A cloth-bound placeholder book: spine, embossed frame, title plate, ornament, author.
+function phHTML(title, author, empty) {
+  return `<div class="ph${empty ? ' none' : ''}" style="--h:${hue(title || '')}"><i class="spine"></i><i class="frame"></i>` +
+    `<span>${esc(title || 'No cover yet')}</span><b class="orn">❦</b><small>${esc(author || '')}</small></div>`;
+}
 function coverHTML(b) {
   const u = coverURL(b);
-  if (u) return `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
-  return `<div class="ph" style="--h:${hue(b.title)}"><span>${esc(b.title)}</span><small>${esc((b.authors || [])[0] || '')}</small></div>`;
+  if (u) return `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" data-t="${esc(b.title)}" data-a="${esc((b.authors || [])[0] || '')}">`;
+  return phHTML(b.title, (b.authors || [])[0]);
 }
+// a cover image that fails to load (offline, link gone) falls back to the placeholder book
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (img.tagName === 'IMG' && img.parentElement?.classList.contains('cover')) img.outerHTML = phHTML(img.dataset.t, img.dataset.a);
+}, true);
 
 function render() {
   const list = $('list'), items = filtered();
@@ -416,8 +426,8 @@ function updateCoverPreview() {
   if (draftCover instanceof Blob) src = URL.createObjectURL(draftCover);
   else if (draftCover === undefined && editing.cover instanceof Blob) src = coverURL(editing);
   else if (draftCover !== null && draftCoverUrl) src = draftCoverUrl;
-  $('coverPreview').innerHTML = src ? `<img src="${esc(src)}" alt="Cover">` :
-    `<div class="ph" style="--h:${hue($('f_title').value)}"><span>${esc($('f_title').value || 'No cover yet')}</span></div>`;
+  const t = $('f_title').value.trim(), a = $('f_authors').value.split(',')[0].trim();
+  $('coverPreview').innerHTML = src ? `<img src="${esc(src)}" alt="Cover" data-t="${esc(t)}" data-a="${esc(a)}">` : phHTML(t, a, !t);
 }
 async function setCoverFile(file) {
   if (!file) return;
