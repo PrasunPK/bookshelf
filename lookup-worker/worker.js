@@ -24,12 +24,22 @@ export default {
       if (url.pathname === '/lookup') {
         const isbn = (url.searchParams.get('isbn') || '').replace(/[^0-9X]/gi, '');
         if (!/^(\d{9}[\dX]|\d{13})$/i.test(isbn)) return json({ error: 'bad isbn' }, 400, cors);
-        const cache = caches.default, key = new Request('https://cache.bookshelf/lookup/' + isbn);
+        const cache = caches.default, key = new Request('https://cache.bookshelf/v2/lookup/' + isbn);
         const hit = await cache.match(key); if (hit) return withCors(hit, cors);
         const data = await lookup(isbn);
-        const res = json(data, 200, { 'Cache-Control': `public, max-age=${data.title ? 2592000 : 3600}` });
+        const res = json(data, 200, { 'Cache-Control': `public, max-age=${data.title ? 2592000 : 600}` });
         await cache.put(key, res.clone());
         return withCors(res, cors);
+      }
+      if (url.pathname === '/debug') { // shows what each search engine sends this worker
+        const isbn = (url.searchParams.get('isbn') || '9789350203552').replace(/\D/g, '');
+        const out = {};
+        for (const [name, u, parse] of SEARCHES) {
+          const r = await fetch(u(isbn), { headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' } }).catch(e => ({ status: 'ERR ' + e.message, text: async () => '' }));
+          const t = await r.text();
+          out[name] = { status: r.status, bytes: t.length, results: parse(t).length, head: t.slice(0, 300) };
+        }
+        return json(out, 200, cors);
       }
       if (url.pathname === '/img') {
         const u = new URL(url.searchParams.get('u') || '');
@@ -62,8 +72,8 @@ async function get(u, ms = 7000) {
 const latin = s => /[A-Za-z]/.test(s) && !/[\u0900-\u0DFF]/.test(s);
 const native = s => /[\u0900-\u0DFF]/.test(s);
 async function lookup(isbn) {
-  let results = parseBing(await get('https://www.bing.com/search?q=' + isbn + '&setlang=en-IN&cc=IN'));
-  if (!results.length) results = parseDDG(await get('https://html.duckduckgo.com/html/?q=' + isbn));
+  let results = [];
+  for (const [, u, parse] of SEARCHES) { results = parse(await get(u(isbn))); if (results.some(r => (r.title + r.snippet + r.url).includes(isbn))) break; }
   // keep results that are about this ISBN (mention it) or come from a known bookshop
   results = results.filter(r => (r.title + ' ' + r.snippet + ' ' + r.url).includes(isbn) || SHOPS.some(s => host(r.url).endsWith(s)));
   const rank = r => { const i = SHOPS.findIndex(s => host(r.url).endsWith(s)); return i < 0 ? 50 : i; };
@@ -136,6 +146,21 @@ function unwrapBing(href) {
     return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
   } catch { return href; }
 }
+// Bing's RSS output is plain XML and is served to scripts more readily than the HTML page.
+function parseBingRss(xml) {
+  const out = [];
+  for (const item of xml.split(/<item>/).slice(1)) {
+    if (out.length >= 12) break;
+    const tag = t => decode(((item.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)) || [])[1] || '').replace(/^<!\[CDATA\[|\]\]>$/g, ''));
+    const url = tag('link'); if (!/^https?:/.test(url)) continue;
+    out.push({ url, title: tag('title'), snippet: tag('description') });
+  }
+  return out;
+}
+const SEARCHES = [
+  ['bing', isbn => `https://www.bing.com/search?q=${isbn}&setlang=en-IN&cc=IN`, x => parseBing(x)],
+  ['ddg', isbn => `https://html.duckduckgo.com/html/?q=${isbn}`, x => parseDDG(x)]
+];
 function parseBing(html) {
   const out = [];
   for (const block of html.split(/<li class="b_algo"/).slice(1)) {
