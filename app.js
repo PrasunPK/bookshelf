@@ -585,7 +585,11 @@ async function getToken(interactive) {
 async function gfetch(url, opts = {}) {
   const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + sync.token } });
   if (r.status === 401) { sync.token = null; ls.set('driveToken', null); throw Object.assign(new Error('Google sign-in expired'), { auth: true }); }
-  if (!r.ok) throw new Error('Drive error ' + r.status);
+  if (!r.ok) {
+    let msg = ''; try { const j = await r.json(); msg = j.error?.message || ''; } catch {}
+    if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) msg = 'The Google Drive API is not turned on in your Google Cloud project. Enable it, wait a minute, then tap Sync now.';
+    throw new Error(`Drive error ${r.status}${msg ? ': ' + msg : ''}`);
+  }
   return r;
 }
 async function listFiles() {
