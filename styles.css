@@ -301,3 +301,12 @@ textarea{resize:vertical}
 .logo h1,.mbrand h1,.empty h2,.dhead h3,.about .serif{letter-spacing:-.02em;font-weight:700}
 .cover .ph span{font-weight:600;letter-spacing:-.01em}
 .empty h2 em{font-style:normal}
+
+/* sharing */
+.sharerow{display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0}
+.sharerow input,.sharerow select{width:100%}
+#memberList{margin-top:12px;display:grid;gap:8px}
+.member{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:14px;background:var(--raise)}
+.member span{display:grid;min-width:0}.member small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+body.readonly #navScan,body.readonly #navAdd,body.readonly #emptyScan,body.readonly #emptyAdd,body.readonly #detailEdit,
+body.readonly .qs,body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}

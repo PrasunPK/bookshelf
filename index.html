@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=25">
+<link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -317,6 +317,24 @@
         <label>Google sign-in Client ID <input id="gclient" autocomplete="off" placeholder="….apps.googleusercontent.com"></label>
       </details>
     </div>
+    <h3>Share your library</h3>
+    <div id="shareOwn" class="syncbox">
+      <p class="note">Invite people by their Google account. They open this app, sign in with Google and see your shelf. Choose whether each person can only view it or also add and edit books.</p>
+      <div class="sharerow">
+        <input id="shareEmail" type="email" autocomplete="off" placeholder="friend@gmail.com">
+        <select id="shareRole"><option value="reader">Can view</option><option value="writer">Can edit</option></select>
+      </div>
+      <button class="btn solid" id="shareBtn">Invite</button>
+      <div id="memberList"></div>
+    </div>
+    <div id="shareJoin" class="syncbox">
+      <p class="note"><b>Shared with me.</b> If someone invited you, open their library here. It replaces the books on this device.</p>
+      <button class="btn" id="joinBtn">Open a shared library</button>
+    </div>
+    <div id="shareMember" class="syncbox" hidden>
+      <p id="shareMemberText" class="note"></p>
+      <button class="btn" id="leaveBtn">Leave shared library</button>
+    </div>
     <h3>Backup</h3>
     <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
     <div class="stack-btns">
@@ -356,7 +374,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=25"></script>
-<script src="app.js?v=25"></script>
+<script src="config.js?v=26"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>
