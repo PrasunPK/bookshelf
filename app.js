@@ -199,10 +199,22 @@ function coverHTML(b) {
   if (u) return `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" data-t="${esc(b.title)}" data-a="${esc((b.authors || [])[0] || '')}">`;
   return phHTML(b.title, (b.authors || [])[0]);
 }
+// A cover photo that isn't book-shaped (e.g. a wide or zoomed image from the internet) is shown whole,
+// over a blurred copy of itself, instead of being cropped and looking blown up.
+document.addEventListener('load', e => {
+  const img = e.target, box = img.parentElement;
+  if (img.tagName !== 'IMG' || img.classList.contains('blur') || !box?.classList.contains('cover') || !img.naturalWidth) return;
+  const r = img.naturalWidth / img.naturalHeight;
+  const off = r < 0.58 || r > 0.76;
+  box.classList.toggle('fit', off);
+  const old = box.querySelector('img.blur');
+  if (off && !old) { const bg = document.createElement('img'); bg.className = 'blur'; bg.alt = ''; bg.src = img.src; box.prepend(bg); }
+  else if (!off && old) old.remove();
+}, true);
 // a cover image that fails to load (offline, link gone) falls back to the placeholder book
 document.addEventListener('error', e => {
   const img = e.target;
-  if (img.tagName === 'IMG' && img.parentElement?.classList.contains('cover')) img.outerHTML = phHTML(img.dataset.t, img.dataset.a);
+  if (img.tagName === 'IMG' && !img.classList.contains('blur') && img.parentElement?.classList.contains('cover')) img.outerHTML = phHTML(img.dataset.t, img.dataset.a);
 }, true);
 
 function render() {
