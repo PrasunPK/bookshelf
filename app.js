@@ -379,7 +379,7 @@ async function fetchCover(cands) {
       if (!r.ok) continue;
       const b = await r.blob();
       if (!b.type.startsWith('image/') || b.size < 1500) continue; // skip 1x1 placeholders
-      return { blob: await shrink(b), url: '' };
+      return { blob: await shrink(b, 600, 0.8), url: '' };
     } catch {}
   }
   return { blob: null, url: cands.find(u => !/default=false/.test(u)) || '' };
