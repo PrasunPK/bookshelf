@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=27">
+<link rel="stylesheet" href="styles.css?v=28">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -128,6 +128,7 @@
     <main id="list" class="grid" aria-live="polite"></main>
 
     <section id="empty" class="empty" hidden>
+      <p class="joinhint top">Someone shared their library with you? <button type="button" class="linkbtn" id="emptyJoin">Open a shared library</button></p>
       <svg class="hero" viewBox="0 0 640 300" role="img" aria-label="An open book glowing on a desk, with a plant, a mug and a stack of books">
         <defs>
           <radialGradient id="g-glow" cx=".5" cy=".55" r=".5"><stop offset="0" stop-color="#ffc56b" stop-opacity=".75"/><stop offset=".45" stop-color="#ff9e45" stop-opacity=".18"/><stop offset="1" stop-color="#ff9e45" stop-opacity="0"/></radialGradient>
@@ -178,7 +179,6 @@
         <button class="btn violet" id="emptyScan"><svg class="i"><use href="#i-scan"/></svg>Scan</button>
         <button class="btn outline" id="emptyAdd"><svg class="i"><use href="#i-plus"/></svg>Add</button>
       </div>
-      <p class="note joinhint">Someone shared their library with you? <button type="button" class="linkbtn" id="emptyJoin">Open a shared library</button></p>
     </section>
   </div>
 </div>
@@ -302,6 +302,15 @@
     <button type="button" class="btn solid" id="setClose">Done</button>
   </div>
   <div class="sheetbody">
+    <h3 id="sharedHead">Shared library</h3>
+    <div id="shareJoin" class="syncbox">
+      <p class="note">If someone invited you to their library, open it here. It replaces the books on this device.</p>
+      <button class="btn solid" id="joinBtn">Open a library shared with me</button>
+    </div>
+    <div id="shareMember" class="syncbox" hidden>
+      <p id="shareMemberText" class="note"></p>
+      <button class="btn" id="leaveBtn">Leave shared library</button>
+    </div>
     <p id="storageInfo" class="note"></p>
     <h3>You</h3>
     <label>Your name (shows as the initial in the top corner) <input id="userName" autocomplete="given-name" placeholder="Optional"></label>
@@ -328,14 +337,6 @@
       </div>
       <button class="btn solid" id="shareBtn">Invite</button>
       <div id="memberList"></div>
-    </div>
-    <div id="shareJoin" class="syncbox">
-      <p class="note"><b>Shared with me.</b> If someone invited you, open their library here. It replaces the books on this device.</p>
-      <button class="btn" id="joinBtn">Open a shared library</button>
-    </div>
-    <div id="shareMember" class="syncbox" hidden>
-      <p id="shareMemberText" class="note"></p>
-      <button class="btn" id="leaveBtn">Leave shared library</button>
     </div>
     <h3>Backup</h3>
     <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
@@ -376,7 +377,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=27"></script>
-<script src="app.js?v=27"></script>
+<script src="config.js?v=28"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>

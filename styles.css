@@ -311,6 +311,6 @@ textarea{resize:vertical}
 body.readonly #navScan,body.readonly #navAdd,body.readonly #emptyScan,body.readonly #emptyAdd,body.readonly #detailEdit,
 body.readonly .qs,body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}
 
-.joinhint{margin-top:18px;text-align:center}
+.joinhint{margin:0 auto 10px;text-align:center;font-size:14px;color:var(--muted);padding:10px 16px;border:1px solid rgb(139 108 255/.35);border-radius:999px;background:rgb(139 108 255/.08);width:fit-content;max-width:100%}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent,#8b6cff);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
 body.readonly .joinhint,.app.shared .joinhint{display:none}
