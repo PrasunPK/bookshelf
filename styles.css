@@ -36,7 +36,7 @@
 }
 :root{
   --sans:"Inter","Noto Sans Bengali","Noto Sans Devanagari",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  --serif:"Cormorant Garamond","Noto Serif Bengali","Noto Serif Devanagari","Iowan Old Style",Georgia,serif;
+  --serif:"Inter","Noto Sans Bengali","Noto Sans Devanagari",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --grad:linear-gradient(135deg,#8b6cff,#5b3fe0);
   --safe-b:env(safe-area-inset-bottom,0px);
   --safe-t:env(safe-area-inset-top,0px);
@@ -139,7 +139,7 @@ main{padding:10px 16px 0}
 .cover .ph span{position:relative;font:600 19px/1.08 var(--serif);word-break:break-word;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 0 rgb(0 0 0/.35)}
 .cover .ph .orn{position:relative;font-size:14px;font-weight:400;opacity:.7;line-height:1}
 .cover .ph small{position:relative;margin-top:auto;font-size:11px;font-weight:500;letter-spacing:.04em;opacity:.85;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.cover .ph.none span{font-style:italic;opacity:.75}
+.cover .ph.none span{opacity:.75}
 .grid .cover:has(.badge) .ph{padding-top:40px}
 .badge{position:absolute;top:8px;left:10px;z-index:1;background:rgb(18 17 28/.75);color:#fff;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .badge::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--gold)}
@@ -295,4 +295,9 @@ textarea{resize:vertical}
 .linkrow input{flex:1}
 #lookupMsg a{color:var(--violet-ink);font-weight:600}
 
-.dhead .sub.latin{font-size:13px;opacity:.75;font-style:italic}
+.dhead .sub.latin{font-size:13px;opacity:.75}
+
+/* sans-serif everywhere (Prasun's choice): tighter tracking for big headings */
+.logo h1,.mbrand h1,.empty h2,.dhead h3,.about .serif{letter-spacing:-.02em;font-weight:700}
+.cover .ph span{font-weight:600;letter-spacing:-.01em}
+.empty h2 em{font-style:normal}
