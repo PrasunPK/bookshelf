@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -178,6 +178,7 @@
         <button class="btn violet" id="emptyScan"><svg class="i"><use href="#i-scan"/></svg>Scan</button>
         <button class="btn outline" id="emptyAdd"><svg class="i"><use href="#i-plus"/></svg>Add</button>
       </div>
+      <p class="note joinhint">Someone shared their library with you? <button type="button" class="linkbtn" id="emptyJoin">Open a shared library</button></p>
     </section>
   </div>
 </div>
@@ -309,7 +310,8 @@
       <p id="syncState" class="syncstate"></p>
       <p class="note">Keeps your books and covers in a “Bookshelf” folder in your own Google Drive, and syncs every phone or computer you connect. Free, no server.</p>
       <div class="stack-btns">
-        <button class="btn solid" id="syncConnect">Connect Google Drive</button>
+        <button class="btn solid" id="syncConnect">Connect my Google Drive</button>
+        <button class="btn" id="syncJoin">Open a library shared with me</button>
         <button class="btn solid" id="syncNow" hidden>Sync now</button>
         <button class="btn" id="syncOff" hidden>Disconnect</button>
       </div>
@@ -374,7 +376,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=26"></script>
-<script src="app.js?v=26"></script>
+<script src="config.js?v=27"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>

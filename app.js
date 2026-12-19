@@ -707,7 +707,7 @@ function syncStatus(text) {
   if (text) ls.set('syncStatus', text);
   const on = ls.get('driveOn', false);
   $('syncState').textContent = on ? (ls.get('syncStatus', '') || 'Connected') : 'Not connected. Your books are only on this device.';
-  $('syncConnect').hidden = on; $('syncNow').hidden = !on; $('syncOff').hidden = !on;
+  $('syncConnect').hidden = on; $('syncJoin').hidden = on || !!shared(); $('syncNow').hidden = !on; $('syncOff').hidden = !on;
   const pending = on && ls.get('syncPending', false);
   $('avatar').classList.toggle('synced', on && !pending);
   $('avatar').classList.toggle('pending', pending);
@@ -865,7 +865,7 @@ function disconnectDrive() {
 }
 
 /* ---------- Sharing (Google Drive permissions on the Bookshelf folder) ---------- */
-const APP_URL = 'https://prasunpk.github.io/bookshelf/';
+const APP_URL = 'https://prasunpk.github.io/bookshelf/?join=1';
 async function ownRoot() { if (!(await getToken(true))) throw new Error('Sign in first'); return (await folders()).root; }
 async function listMembers() {
   const box = $('memberList'); if (!ls.get('driveOn', false) || shared()) { box.innerHTML = ''; return; }
@@ -885,7 +885,7 @@ async function invite() {
   try {
     if (!ls.get('driveOn', false)) await runSync(true);
     const root = await ownRoot();
-    const msg = `I'm sharing my Bookshelf library with you. Open ${APP_URL} , go to Settings › Shared with me, and tap "Open a shared library".`;
+    const msg = `I'm sharing my Bookshelf library with you. Open ${APP_URL} and tap "Open the shared library".`;
     await gfetch(`${DRIVE}/files/${root}/permissions?sendNotificationEmail=true&emailMessage=${q(msg)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'user', role, emailAddress: email }) });
     $('shareEmail').value = ''; toast(`Shared with ${email}`); listMembers();
@@ -897,6 +897,7 @@ async function unshare(pid) {
   catch (e) { toast(e.message, 5000); }
 }
 async function joinShared() {
+  if (shared()) { toast('You’re already in a shared library'); return; }
   sync.joining = true;
   try {
     await getToken(true);
@@ -1077,6 +1078,8 @@ $('syncNow').addEventListener('click', () => runSync(true));
 $('syncOff').addEventListener('click', () => shared() ? leaveShared() : disconnectDrive());
 $('shareBtn').addEventListener('click', invite);
 $('joinBtn').addEventListener('click', joinShared);
+$('syncJoin').addEventListener('click', joinShared);
+$('emptyJoin').addEventListener('click', joinShared);
 $('leaveBtn').addEventListener('click', leaveShared);
 $('memberList').addEventListener('click', e => { const b = e.target.closest('[data-unshare]'); if (b) unshare(b.dataset.unshare); });
 $('gclient').addEventListener('change', e => ls.set('gclient', e.target.value.trim()));
@@ -1127,11 +1130,16 @@ async function nativeScriptMigration() {
     try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
   }
   applyMode(); render(); syncStatus(); runSync(false);
+  if (clientId() && navigator.onLine) setTimeout(() => loadScript('https://accounts.google.com/gsi/client').catch(() => {}), 1500); // ready for sign-in taps
   nativeScriptMigration();
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   const params = new URLSearchParams(location.search);
   if (params.get('action') === 'scan') openScanner(handleScanned);
   if (params.get('action') === 'add') openEdit();
+  if (params.get('join') && !shared()) {
+    history.replaceState(null, '', location.pathname);
+    if (await confirmBox('Open the library that was shared with you? Sign in with the Google account the invite was sent to.', 'Open the shared library')) joinShared();
+  }
 })();
 }

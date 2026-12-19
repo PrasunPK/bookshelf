@@ -310,3 +310,7 @@ textarea{resize:vertical}
 .member span{display:grid;min-width:0}.member small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}
 body.readonly #navScan,body.readonly #navAdd,body.readonly #emptyScan,body.readonly #emptyAdd,body.readonly #detailEdit,
 body.readonly .qs,body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}
+
+.joinhint{margin-top:18px;text-align:center}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent,#8b6cff);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+body.readonly .joinhint,.app.shared .joinhint{display:none}
