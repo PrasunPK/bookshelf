@@ -1,0 +1,40 @@
+rules_version = '2';
+// Bookshelf: one library, owned by the first Google account that signs in.
+// The owner invites people by Google email as 'view' or 'edit'. Nobody else can read or write anything.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function email() { return request.auth.token.email.lower(); }
+    function isOwner(lib) { return lib.owner == request.auth.uid; }
+    function role(lib) { return isOwner(lib) ? 'owner' : lib.members.get(email(), 'none'); }
+    function myRole() { return role(get(/databases/$(db)/documents/library/main).data); }
+    function canRead() { return signedIn() && myRole() in ['owner', 'edit', 'view']; }
+    function canEdit() { return signedIn() && myRole() in ['owner', 'edit']; }
+
+    match /library/main {
+      allow get: if signedIn() && (resource == null || role(resource.data) in ['owner', 'edit', 'view']);
+      // Only possible while no library exists yet, so the first person to sign in owns it for good.
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid
+        && request.resource.data.members.size() == 0;
+      allow update: if signedIn() && isOwner(resource.data)
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.members is map;
+
+      match /books/{id} {
+        allow read: if canRead();
+        // rev is the server's clock: devices use it to fetch only what changed.
+        allow create, update: if canEdit() && request.resource.data.rev == request.time
+          && request.resource.data.id == id;
+      }
+      match /covers/{id} {
+        allow read: if canRead();
+        allow create, update: if canEdit() && request.resource.data.data is bytes
+          && request.resource.data.data.size() < 900000;
+        allow delete: if canEdit();
+      }
+    }
+  }
+}
