@@ -519,7 +519,8 @@ function openDetail(id) {
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${(b.tags || []).length ? `<div class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
     ${b.notes ? `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>` : ''}
-    ${b.description ? `<h3>About</h3><p class="desc">${esc(b.description)}</p>` : ''}`;
+    ${b.description ? `<h3>About</h3><p class="desc">${esc(b.description)}</p>` : ''}
+    ${readOnly() ? '' : '<button type="button" class="btn danger wide" id="detailDelete">Delete this book</button>'}`;
   $('detailDlg').showModal(); watchCovers($('detailBody'));
 }
 async function quickStatus(k) {
@@ -676,7 +677,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=31');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=32');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -873,6 +874,7 @@ async function removeBooks(ids) {
     const w = FB.writeBatch(cloud.fs);
     for (const id of part) { w.set(bookRef(id), { id, deleted: true, updatedAt: Date.now(), rev: FB.serverTimestamp() }); w.delete(coverRef(id)); }
     await w.commit();
+    part.forEach(id => view?.gone.set(id, Date.now()));
     const gone = new Set(part); books = books.filter(b => !gone.has(b.id)); part.forEach(dropURL);
   }
 }
@@ -958,10 +960,14 @@ async function importFromDrive() {
       for (const b of (await (await get(`/${f.id}?alt=media`)).json()).books || [])
         if (b?.id && b.title && !(found.has(b.id) && verOf(found.get(b.id)) >= verOf(b))) found.set(b.id, b);
     if (!found.size) { toast('No books were found in this account’s Google Drive', 6000); return; }
-    const have = new Map(books.map(b => [b.id, b])), todo = [...found.values()].filter(b => !have.has(b.id) || verOf(b) > verOf(have.get(b.id)));
-    if (!todo.length) { toast(`All ${plural(found.size)} from Drive are already in your library`, 5000); return; }
-    toast('', 1);
-    if (!(await confirmBox(`Google Drive has ${plural(found.size)}. Import ${todo.length === found.size ? 'them' : `the ${todo.length} your library does not have yet`}? Your Drive files are not changed.`, 'Import'))) return;
+    const have = new Map(books.map(b => [b.id, b])), wanted = [...found.values()].filter(b => !have.has(b.id) || verOf(b) > verOf(have.get(b.id)));
+    let todo = wanted.filter(b => !(view.gone.get(b.id) >= verOf(b)));
+    const deleted = wanted.length - todo.length;                // deleted here since: stays deleted unless asked for
+    if (!todo.length && deleted) {
+      if (!(await confirmBox(`You deleted ${plural(deleted)} that ${deleted === 1 ? 'is' : 'are'} still in Google Drive. Bring ${deleted === 1 ? 'it' : 'them'} back?`, 'Bring back'))) return;
+      todo = wanted;
+    } else if (!todo.length) { toast(`All ${plural(found.size)} from Drive are already in your library`, 5000); return; }
+    else if (!(await confirmBox(`Google Drive has ${plural(found.size)}. Import ${todo.length === found.size ? 'them' : `the ${todo.length} your library does not have yet`}?${deleted ? ` The ${deleted} you deleted will stay deleted.` : ''} Your Drive files are not changed.`, 'Import'))) return;
     let n = 0, noCover = 0;
     await pool(todo, 4, async r => {
       const { _s, cover, synced, coverSynced, ...b } = r, fid = b.coverVer && covers.get(`cover-${b.id}.jpg`);
@@ -1123,15 +1129,19 @@ $('coverLinkUse').addEventListener('click', async () => {
   $('coverLinkUse').disabled = false; $('coverLinkRow').hidden = true; $('coverLink').value = ''; updateCoverPreview();
 });
 $('coverRemove').addEventListener('click', () => { draftCover = null; draftCoverUrl = ''; updateCoverPreview(); });
-$('deleteBtn').addEventListener('click', async () => {
-  if (!(await confirmBox(`Delete “${editing.title}” from your library?`, 'Delete'))) return;
-  try { await removeBooks([editing.id]); } catch (e) { toast('Not deleted: ' + cloudError(e), 5000); return; }
-  $('editDlg').close(); if ($('detailDlg').open) $('detailDlg').close(); render(); toast('Deleted');
-});
+async function deleteBook(b, btn) {
+  if (!(await confirmBox(`Delete “${b.title}” from your library? It disappears for everyone, on every device.`, 'Delete'))) return;
+  btn.disabled = true;
+  try { await removeBooks([b.id]); } catch (e) { toast('Not deleted: ' + cloudError(e), 5000); return; } finally { btn.disabled = false; }
+  if ($('editDlg').open) $('editDlg').close(); if ($('detailDlg').open) $('detailDlg').close();
+  render(); toast(`Deleted “${b.title}”`);
+}
+$('deleteBtn').addEventListener('click', e => deleteBook(editing, e.currentTarget));
 
 $('detailClose').addEventListener('click', () => $('detailDlg').close());
 $('detailEdit').addEventListener('click', () => { const b = books.find(x => x.id === detailId); $('detailDlg').close(); openEdit(b); });
 $('detailBody').addEventListener('click', e => {
+  if (e.target.id === 'detailDelete') { const b = books.find(x => x.id === detailId); if (b) deleteBook(b, e.target); return; }
   const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.status = ''; render(); window.scrollTo(0, 0); return; }
   const s = e.target.closest('[data-set]'); if (s) quickStatus(s.dataset.set);
 });
