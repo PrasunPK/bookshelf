@@ -700,6 +700,7 @@ const clientId = () => (ls.get('gclient', '') || window.BOOKSHELF_CONFIG?.google
 const tombs = () => ls.get('tombstones', {});
 function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
 const coverVer = b => b.coverVer || (b.cover instanceof Blob ? 1 : 0);
+finishRenew();
 sync.scope = (ls.get('driveToken', null) || {}).scope || '';
 (() => { const t = ls.get('driveToken', null); if (t && t.scope === scopeNow() && t.exp > Date.now() + 60000) { sync.token = t.token; sync.exp = t.exp; } })();
 
@@ -714,6 +715,41 @@ function syncStatus(text) {
   const needSignIn = on && pending && !(sync.token && sync.exp > Date.now() + 60000);
   $('syncBanner').hidden = !(needSignIn && navigator.onLine);
 }
+function keepToken(token, seconds, scope) {
+  sync.token = token; sync.exp = Date.now() + (Number(seconds) || 3600) * 1000; sync.scope = scope;
+  ls.set('driveToken', { token, exp: sync.exp, scope });
+}
+/* Google's browser sign-in lasts about an hour and gives no refresh token. When the app is opened (or
+   reopened) after that, go to Google and straight back with prompt=none: no screen to tap, just a fresh
+   hour. Needs the app's address under "Authorised redirect URIs" of the OAuth client. If Google can't do
+   it silently it returns an error, and the usual Sync now button takes over. */
+const RENEW_WAIT = 6 * 3600e3; // after a failed try, leave the person alone this long
+const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
+let lastTouch = 0;
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTouch = Date.now(); }, true);
+function finishRenew() { // back from Google: the token, or an error, is in the address after #
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has('state') || !(h.has('access_token') || h.has('error'))) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const t = ls.get('renewTry', null);
+  if (!t || t.state !== h.get('state') || !h.get('access_token')) return; // renewTry stays, so no retry loop
+  if (!(h.get('scope') || '').split(' ').includes(t.scope)) return;
+  keepToken(h.get('access_token'), h.get('expires_in'), t.scope); ls.set('renewTry', null);
+}
+async function renewSignIn() {
+  const email = ls.get('driveEmail', ''), t = ls.get('renewTry', null), started = Date.now();
+  const due = () => ls.get('driveOn', false) && !sync.busy && !sync.joining && !((ls.get('driveToken', null) || {}).exp > Date.now() + 60000);
+  if (!due() || !email || !clientId() || !navigator.onLine || location.search || (t && Date.now() - t.at < RENEW_WAIT)) return;
+  // Check Google is really reachable first, so a bad connection never replaces the app with an error page.
+  try { await fetch('https://accounts.google.com/generate_204', { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) }); } catch { return; }
+  // Never pull the page away from someone who has started using it.
+  if (!due() || lastTouch > started || document.visibilityState !== 'visible' || document.querySelector('.modal:not([hidden])') || !$('scanDlg').hidden) return;
+  const state = crypto.randomUUID(), scope = scopeNow();
+  ls.set('renewTry', { state, scope, at: Date.now() });
+  if (ls.get('renewTry', {})?.state !== state) return; // storage blocked: we could not recognise the answer
+  location.replace('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: clientId(), redirect_uri: appUrl(), response_type: 'token', scope, state, prompt: 'none', login_hint: email }));
+}
 async function getToken(interactive) {
   const saved = ls.get('driveToken', null);
   if (saved && saved.scope === scopeNow() && saved.exp > Date.now() + 60000) { sync.token = saved.token; sync.exp = saved.exp; sync.scope = saved.scope; }
@@ -724,11 +760,11 @@ async function getToken(interactive) {
   if (!window.google?.accounts?.oauth2) await loadScript('https://accounts.google.com/gsi/client');
   return new Promise((res, rej) => {
     sync.client = google.accounts.oauth2.initTokenClient({
-      client_id: clientId(), scope: scopeNow(),
+      client_id: clientId(), scope: scopeNow(), ...(ls.get('driveEmail', '') && !sync.joining ? { login_hint: ls.get('driveEmail', '') } : {}),
       callback: r => {
         if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || 'Sign-in cancelled'));
-        sync.token = r.access_token; sync.exp = Date.now() + (r.expires_in || 3600) * 1000;
-        sync.scope = scopeNow(); ls.set('driveToken', { token: sync.token, exp: sync.exp, scope: sync.scope }); res(sync.token);
+        keepToken(r.access_token, r.expires_in, scopeNow()); ls.set('driveEmail', ''); // sync looks up who signed in
+        res(sync.token);
       },
       error_callback: e => rej(new Error(e?.type === 'popup_closed' ? 'Sign-in window was closed' : (e?.message || 'Sign-in failed')))
     });
@@ -781,6 +817,7 @@ async function runSync(interactive = false) {
     if (!(await getToken(interactive))) { syncStatus('Google sign-in expired. Tap “Sync now”.'); return; }
     const gen = sync.gen;
     ls.set('driveOn', true); syncStatus('Syncing…');
+    if (!ls.get('driveEmail', '')) try { ls.set('driveEmail', (await (await gfetch(`${DRIVE}/about?fields=user(emailAddress)`)).json()).user?.emailAddress || ''); } catch (e) { if (e.auth) throw e; }
     const F = await folders();
     const files = [...await findAll(`'${F.root}' in parents and mimeType!='${FOLDER}'`), ...await findAll(`'${F.covers}' in parents`)];
     const byName = Object.fromEntries(files.map(f => [f.name, f.id]));
@@ -860,7 +897,7 @@ function scheduleSync() {
 }
 function disconnectDrive() {
   try { if (sync.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(sync.token, () => {}); } catch {}
-  sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', ''); syncStatus();
+  sync.token = null; ls.set('driveToken', null); ls.set('driveEmail', ''); ls.set('renewTry', null); ls.set('driveOn', false); ls.set('syncStatus', ''); syncStatus();
   toast('Disconnected. Your Drive copy is kept; books stay on this device.');
 }
 
@@ -920,7 +957,7 @@ async function leaveShared() {
   if (!(await confirmBox('Leave this shared library? Its books will be removed from this device (the owner keeps them).', 'Leave'))) return;
   for (const b of books) { await db.del(b.id); dropURL(b.id); }
   books = []; ls.set('sharedLib', null); ls.set('tombstones', {}); ls.set('syncPending', false);
-  sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', '');
+  sync.token = null; ls.set('driveToken', null); ls.set('driveEmail', ''); ls.set('renewTry', null); ls.set('driveOn', false); ls.set('syncStatus', '');
   applyMode(); render(); syncStatus(); toast('Left the shared library');
 }
 // Owner / editor / viewer: what this device may do
@@ -1083,7 +1120,7 @@ $('emptyJoin').addEventListener('click', joinShared);
 $('leaveBtn').addEventListener('click', leaveShared);
 $('memberList').addEventListener('click', e => { const b = e.target.closest('[data-unshare]'); if (b) unshare(b.dataset.unshare); });
 $('gclient').addEventListener('change', e => ls.set('gclient', e.target.value.trim()));
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false); });
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false).then(renewSignIn); });
 addEventListener('online', () => { syncStatus(); runSync(false); });
 addEventListener('offline', () => syncStatus(ls.get('driveOn', false) ? 'Offline. Changes are saved here and will sync when you are back online.' : ''));
 setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 120000); // pick up changes from other devices
@@ -1129,7 +1166,7 @@ async function nativeScriptMigration() {
     }
     try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
   }
-  applyMode(); render(); syncStatus(); runSync(false);
+  applyMode(); render(); syncStatus(); runSync(false).then(renewSignIn);
   if (clientId() && navigator.onLine) setTimeout(() => loadScript('https://accounts.google.com/gsi/client').catch(() => {}), 1500); // ready for sign-in taps
   nativeScriptMigration();
   try { await navigator.storage?.persist?.(); } catch {}
