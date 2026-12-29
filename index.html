@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=29">
+<link rel="stylesheet" href="styles.css?v=30">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -333,9 +333,11 @@
       <button class="btn" id="exportCsv">Export spreadsheet (CSV)</button>
       <label class="btn">Restore from backup<input id="importFile" type="file" accept=".json,application/json" hidden></label>
     </div>
+    <div id="lookupKey" hidden>
     <h3>Book lookup</h3>
     <p class="note">Lookups use Open Library and Google Books. Google Books knows far more titles (including Indian books) but needs a free API key: Google Cloud Console › enable “Books API” › Credentials › Create API key. Paste it here.</p>
     <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Paste key (starts with AIza…)"></label>
+    </div>
     <h3>Danger zone</h3>
     <button class="btn danger" id="wipeBtn">Delete all books</button>
     <p class="note small">Bookshelf · works offline.</p>
@@ -365,7 +367,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=29"></script>
-<script src="app.js?v=29"></script>
+<script src="config.js?v=30"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>

@@ -715,7 +715,7 @@ async function pool(items, n, fn) { const it = items.values(); await Promise.all
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    await loadScript('vendor/firebase.js?v=29');
+    await loadScript('vendor/firebase.js?v=30');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -1223,6 +1223,8 @@ async function nativeScriptMigration() {
     }
     try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
   }
+  if (!acct()) localStorage.removeItem('syncStatus'); // e.g. an old Google Drive message
+  $('lookupKey').hidden = !!CFG.googleBooksKey && !ls.get('gkey', '');
   applyMode(); render(); syncStatus(); googleAnswer ? finishSignIn() : runSync(false);
   nativeScriptMigration();
   try { await navigator.storage?.persist?.(); } catch {}
