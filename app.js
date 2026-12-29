@@ -602,14 +602,16 @@ function showTab(k) {
 }
 // The open tab is laid out in columns exactly one page wide; turning a page moves by one column.
 function turnPage(by, first) {
-  const p = $('panel-' + detailTab); if (!p || !$('detailDlg').open) return;
+  const p = $('panel-' + detailTab); if (p && $('detailDlg').open) turnColumns(p, $('pager'), by, first);
+}
+function turnColumns(p, pager, by, first) {
   const w = p.clientWidth + PAGE_GAP, pages = Math.max(1, Math.round((p.scrollWidth + PAGE_GAP) / w));
   const n = Math.min(pages - 1, Math.max(0, (first ? 0 : +p.dataset.page || 0) + by));
   p.dataset.page = n; p.scrollLeft = n * w;
-  $('pager').classList.toggle('one', pages < 2); $('pageNo').textContent = `${n + 1} of ${pages}`;
-  const [prev, next] = $('pager').querySelectorAll('button'); prev.disabled = n === 0; next.disabled = n === pages - 1;
+  pager.classList.toggle('one', pages < 2); pager.querySelector('span').textContent = `${n + 1} of ${pages}`;
+  const [prev, next] = pager.querySelectorAll('button'); prev.disabled = n === 0; next.disabled = n === pages - 1;
 }
-const PAGE_GAP = 24;                                      // same as column-gap of .dpanel
+const PAGE_GAP = 24;                                      // same as column-gap of .dpanel and #memberList
 async function setLent(lent, lentTo) {
   const b = books.find(x => x.id === detailId); if (!b || readOnly()) return;
   const lock = on => $('detailBody').querySelectorAll('.lentbox input, .lentbox button').forEach(el => { el.disabled = on; });
@@ -768,7 +770,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=38');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=39');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -1083,6 +1085,16 @@ function listMembers() {
     <select data-role aria-label="Access for ${esc(m)}"><option value="view"${r === 'view' ? ' selected' : ''}>Can view</option><option value="edit"${r === 'edit' ? ' selected' : ''}>Can edit</option></select>
     <button class="btn" data-send>Send link</button><button class="btn quiet" data-unshare>Remove</button></div></div>`).join('')
     : '<p class="note">Nobody else has access yet.</p>';
+  turnMembers(0);
+}
+function turnMembers(by, first) { if ($('memberList').clientWidth) turnColumns($('memberList'), $('memberPager'), by, first); }
+// Settings is split into tabs that each fit the screen; which ones show depends on what this login may do.
+function showSetTab(k) {
+  const tabs = [...$('setTabs').children];
+  if (tabs.find(t => t.dataset.tab === k)?.hidden !== false) k = 'account';
+  for (const t of tabs) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('spanel-' + t.dataset.tab).hidden = !on; }
+  $('setTabs').hidden = tabs.filter(t => !t.hidden).length < 2;
+  turnMembers(0, true);
 }
 async function setMember(email, role) { // role null removes the person
   await FB.updateDoc(libRef(), new FB.FieldPath('members', email), role || FB.deleteField());
@@ -1108,9 +1120,10 @@ function applyMode() {
   document.body.classList.toggle('readonly', readOnly());
   document.body.classList.toggle('guest', !!a && a.role !== 'owner');
   document.body.classList.toggle('login', !open);
-  $('shareOwn').hidden = $('shareHead').hidden = a?.role !== 'owner';
-  $('backupBox').hidden = $('backupHead').hidden = !open;
-  $('dangerBox').hidden = $('dangerHead').hidden = a?.role !== 'owner';
+  $('stab-share').hidden = $('dangerBox').hidden = a?.role !== 'owner';
+  $('stab-backup').hidden = !open;
+  $('stab-lookup').hidden = !!CFG.googleBooksKey && !ls.get('gkey', '');
+  if ($('setDlg').open) showSetTab([...$('setTabs').children].find(t => t.getAttribute('aria-selected') === 'true')?.dataset.tab);
   $('driveBtn').hidden = a?.role !== 'owner';
   $('signInBtn').hidden = !!a; $('signOutBtn').hidden = !a;
   const initial = (a?.name || a?.email || '')[0]?.toUpperCase();
@@ -1188,7 +1201,7 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { if (acct()?.role === 'owner') readyDrive()?.catch(() => {}); listMembers(); $('gkey').value = ls.get('gkey', ''); $('setDlg').showModal(); };
+const openSettings = () => { if (acct()?.role === 'owner') readyDrive()?.catch(() => {}); listMembers(); $('gkey').value = ls.get('gkey', ''); $('setDlg').showModal(); showSetTab('account'); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 // major.minor (commit). The minor number is the ?v= app.js was loaded with; version.js supplies the published commit.
 const MAJOR = 1;
@@ -1245,8 +1258,11 @@ $('detailBody').addEventListener('click', e => {
   const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.lent = false; render(); window.scrollTo(0, 0); return; }
 });
 $('editTabs').addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) showEditTab(t.dataset.tab); });
-for (const [box, show] of [['detailBody', showTab], ['editTabs', showEditTab]]) $(box).addEventListener('keydown', e => { // arrow keys: between tabs when a tab is focused
-  const tabs = [...$(box).querySelectorAll('[role=tab]')], i = tabs.indexOf(e.target), d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+$('setTabs').addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) showSetTab(t.dataset.tab); });
+$('memberPager').addEventListener('click', e => { const t = e.target.closest('[data-turn]'); if (t) turnMembers(+t.dataset.turn); });
+new ResizeObserver(() => turnMembers(0)).observe($('memberList'));
+for (const [box, show] of [['detailBody', showTab], ['editTabs', showEditTab], ['setTabs', showSetTab]]) $(box).addEventListener('keydown', e => { // arrow keys: between tabs when a tab is focused
+  const tabs = [...$(box).querySelectorAll('[role=tab]:not([hidden])')], i = tabs.indexOf(e.target), d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (i < 0 || !d) return;
   const t = tabs[(i + d + tabs.length) % tabs.length]; show(t.dataset.tab); t.focus(); e.preventDefault();
 });
@@ -1298,7 +1314,6 @@ setInterval(checkForChanges, 60000);
 /* ---------- Boot ---------- */
 (async () => {
   applyTheme(document.documentElement.dataset.theme || 'dark');
-  $('lookupKey').hidden = !!CFG.googleBooksKey && !ls.get('gkey', '');
   cloud.old = await readOldBooks();
   await start();
   try { await navigator.storage?.persist?.(); } catch {}   // protects the sign-in from automatic clean-up

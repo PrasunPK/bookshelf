@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=38">
+<link rel="stylesheet" href="styles.css?v=39">
 </head>
 <body class="login">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -299,8 +299,14 @@
     <h2>Settings</h2>
     <button type="button" class="btn solid" id="setClose">Done</button>
   </div>
-  <div class="sheetbody">
-    <h3>Account</h3>
+  <div class="editbody">
+    <div class="dtabs" role="tablist" id="setTabs">
+      <button type="button" role="tab" id="stab-account" data-tab="account" aria-controls="spanel-account">Account</button>
+      <button type="button" role="tab" id="stab-share" data-tab="share" aria-controls="spanel-share">Sharing</button>
+      <button type="button" role="tab" id="stab-backup" data-tab="backup" aria-controls="spanel-backup">Backup</button>
+      <button type="button" role="tab" id="stab-lookup" data-tab="lookup" aria-controls="spanel-lookup">Lookup</button>
+    </div>
+    <div class="epanel" role="tabpanel" id="spanel-account" aria-labelledby="stab-account">
     <div class="syncbox">
       <div class="acct">
         <span class="acctbadge" id="acctBadge" aria-hidden="true"></span>
@@ -311,8 +317,9 @@
       <button class="btn solid wide" id="signInBtn">Sign in with Google</button>
       <button class="btn wide" id="signOutBtn" hidden>Sign out</button>
     </div>
-    <h3 id="shareHead" hidden>Share your library</h3>
-    <div id="shareOwn" class="syncbox" hidden>
+    <button class="btn quiet wide" id="setAbout">About Bookshelf</button>
+    </div>
+    <div class="epanel" role="tabpanel" id="spanel-share" aria-labelledby="stab-share">
       <p class="note">Invite people by their Google account. They open this app, sign in and see your shelf.</p>
       <div class="sharerow">
         <input id="shareEmail" type="email" autocomplete="off" placeholder="friend@gmail.com" aria-label="Their Google account email">
@@ -320,8 +327,9 @@
         <button class="btn solid" id="shareBtn">Invite</button>
       </div>
       <div id="memberList"></div>
+      <div class="pager one" id="memberPager"><button type="button" class="round small" data-turn="-1" aria-label="Previous people"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button><span aria-live="polite"></span><button type="button" class="round small" data-turn="1" aria-label="More people"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button></div>
     </div>
-    <h3 id="backupHead">Backup</h3>
+    <div class="epanel" role="tabpanel" id="spanel-backup" aria-labelledby="stab-backup">
     <div id="backupBox" class="syncbox">
       <p class="note">A backup file is your own copy of every book and cover.</p>
       <div class="stack-btns">
@@ -331,14 +339,12 @@
         <button class="btn" id="driveBtn">Import from Google Drive</button>
       </div>
     </div>
-    <div id="lookupKey" hidden>
-    <h3>Book lookup</h3>
+    <div id="dangerBox"><button class="btn danger wide" id="wipeBtn">Delete all books</button></div>
+    </div>
+    <div class="epanel" role="tabpanel" id="spanel-lookup" aria-labelledby="stab-lookup">
     <p class="note">Lookups use Open Library and Google Books. Google Books knows far more titles (including Indian books) but needs a free API key: Google Cloud Console › enable “Books API” › Credentials › Create API key. Paste it here.</p>
     <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Paste key (starts with AIza…)"></label>
     </div>
-    <h3 id="dangerHead">Danger zone</h3>
-    <div id="dangerBox"><button class="btn danger wide" id="wipeBtn">Delete all books</button></div>
-    <button class="btn quiet wide" id="setAbout">About Bookshelf</button>
   </div>
 </div></div>
 
@@ -366,8 +372,8 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=38"></script>
-<script src="version.js?v=38"></script>
-<script src="app.js?v=38"></script>
+<script src="config.js?v=39"></script>
+<script src="version.js?v=39"></script>
+<script src="app.js?v=39"></script>
 </body>
 </html>
