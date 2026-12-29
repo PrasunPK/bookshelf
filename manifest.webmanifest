@@ -1,7 +1,7 @@
 {
   "name": "Bookshelf – my book catalog",
   "short_name": "Bookshelf",
-  "description": "A private, offline catalog of your physical books.",
+  "description": "A private catalog of your physical books.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,5 +1,5 @@
 /* Bookshelf: a private, offline-first catalog of physical books.
-   All data lives in this browser's IndexedDB. No server, no account. */
+   Books live in the owner's Firestore library, with a full copy in this browser's IndexedDB. */
 'use strict';
 {
 const $ = id => document.getElementById(id);
@@ -220,9 +220,15 @@ document.addEventListener('error', e => {
 function render() {
   const list = $('list'), items = filtered();
   list.className = ui.view;
-  $('count').textContent = shared() ? `${shared().owner}’s library · ${books.length} book${books.length === 1 ? '' : 's'}`
+  $('count').textContent = document.body.classList.contains('guest') ? `${acct().owner}’s library · ${books.length} book${books.length === 1 ? '' : 's'}`
     : books.length ? `${books.length} book${books.length > 1 ? 's' : ''} on your shelf` : 'Read • Organize • Enjoy';
   $('empty').hidden = books.length > 0;
+  const login = needsLogin(), view = readOnly();
+  document.body.classList.toggle('login', login);
+  $('emptyTitle').innerHTML = login ? 'Your books, <em>everywhere.</em>' : 'Your shelf is <em>empty.</em>';
+  $('emptyText').innerHTML = login ? (cloud.denied ? `<b>${esc(cloud.denied)}</b> has not been invited to this library. Ask the owner to invite this exact address, or sign in with another account.`
+    : 'Sign in with Google to open your library. You stay signed in on this device.')
+    : view ? 'The owner has not added any books yet.' : 'Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.';
   document.body.classList.toggle('is-empty', !books.length);
   const slice = items.slice(0, shown);
   list.innerHTML = slice.map(b => `
@@ -419,6 +425,7 @@ const F = ['isbn', 'title', 'subtitle', 'authors', 'publisher', 'year', 'pages',
 
 function openEdit(b = null, preset = {}) {
   if (readOnly()) { toast('This shared library is view only'); return; }
+  if (needsLogin()) { toast('Sign in first'); return; }
   editing = b ? { ...b } : { id: crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2), status: 'unread', copies: 1, addedAt: Date.now() };
   draftCover = undefined; draftCoverUrl = editing.coverUrl || '';
   const v = { ...editing, ...preset };
@@ -683,252 +690,335 @@ function handleScanned(code) {
   runLookup(isbn);
 }
 
-/* ---------- Google Drive sync ----------
-   Browser-only: Google sign-in (GIS token client) + a visible "Bookshelf" folder in My Drive
-   (drive.file scope: the app can only see files it created). Bookshelf/library.json holds the
-   catalog; covers are Bookshelf/Covers/cover-<id>.jpg. No server. */
-const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
-// Your own library only needs drive.file (files this app made). Opening a library someone shared with
-// you needs the full Drive scope, because Google only lets an app see others' files that way.
-const OWN_SCOPE = 'https://www.googleapis.com/auth/drive.file', SHARED_SCOPE = 'https://www.googleapis.com/auth/drive';
-const shared = () => ls.get('sharedLib', null);           // { root, covers, owner, ownerEmail, canEdit }
-const readOnly = () => !!shared() && !shared().canEdit;
-const scopeNow = () => shared() || sync.joining ? SHARED_SCOPE : OWN_SCOPE;
-const FOLDER = 'application/vnd.google-apps.folder';
-const sync = { token: null, exp: 0, busy: false, again: false, timer: null, retry: null, delay: 0, gen: 0, client: null };
-const clientId = () => (ls.get('gclient', '') || window.BOOKSHELF_CONFIG?.googleClientId || '').trim();
+/* ---------- Account + cloud library ----------
+   One library in Firestore, owned by the first Google account that signs in; the owner invites others
+   by email. firestore.rules enforces who may read or write. This device keeps a full copy in IndexedDB,
+   so browsing works offline and only changes travel.
+   Local-only fields on a book: synced (the updatedAt the cloud has), coverSynced (cover version both sides have). */
+const CFG = window.BOOKSHELF_CONFIG || {};
+const APP_URL = 'https://prasunpk.github.io/bookshelf/';
+const cloudOn = () => !!(CFG.firebase?.apiKey && CFG.signInClientId);
+const acct = () => ls.get('account', null);               // { uid, email, name, role: owner | edit | view, owner }
+const readOnly = () => acct()?.role === 'view';
+const needsLogin = () => cloudOn() && !acct() && !books.length;
+const cloud = { ready: null, auth: null, fs: null, lib: null, denied: '' };
+const sync = { busy: false, again: false, timer: null, retry: null, delay: 0 };
 const tombs = () => ls.get('tombstones', {});
 function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
+const verOf = b => b.updatedAt || b.addedAt || 0;
 const coverVer = b => b.coverVer || (b.cover instanceof Blob ? 1 : 0);
-sync.scope = (ls.get('driveToken', null) || {}).scope || '';
-(() => { const t = ls.get('driveToken', null); if (t && t.scope === scopeNow() && t.exp > Date.now() + 60000) { sync.token = t.token; sync.exp = t.exp; } })();
+const isDirty = b => b.synced !== verOf(b);
+const pendingCount = () => books.filter(isDirty).length + Object.keys(tombs()).length;
+const strip = ({ _s, ...rec }) => rec;
+const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+async function pool(items, n, fn) { const it = items.values(); await Promise.all(Array.from({ length: n }, async () => { for (const x of it) await fn(x); })); }
+
+function initCloud() {
+  return cloud.ready ??= (async () => {
+    await loadScript('vendor/firebase.js?v=29');
+    const app = FB.initializeApp(CFG.firebase);
+    cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
+    cloud.fs = FB.getFirestore(app);
+    if (CFG.emulator) { FB.connectAuthEmulator(cloud.auth, 'http://127.0.0.1:9099', { disableWarnings: true }); FB.connectFirestoreEmulator(cloud.fs, '127.0.0.1', 8080); }
+    await cloud.auth.authStateReady();
+  })().catch(e => { cloud.ready = null; throw e; });
+}
+const libRef = () => FB.doc(cloud.fs, 'library', 'main');
+const bookRef = id => FB.doc(cloud.fs, 'library', 'main', 'books', id);
+const coverRef = id => FB.doc(cloud.fs, 'library', 'main', 'covers', id);
+
+/* Sign-in is a full-page trip to Google and back to this same address. Pop-ups and Firebase's own redirect
+   helper lose the answer on iPhone (blocked third-party storage, home-screen apps). Firebase then keeps the
+   session on this device and renews it by itself. */
+const randomId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+function signIn() {
+  if (!navigator.onLine) { toast('You are offline. Connect to sign in.'); return; }
+  const s = { state: randomId(), nonce: randomId() };
+  ls.set('signin', s);
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: CFG.signInClientId, redirect_uri: location.origin + location.pathname.replace(/index\.html$/, ''),
+    response_type: 'id_token', scope: 'openid email profile', prompt: 'select_account', ...s }));
+}
+// Read Google's answer out of the address and remove it from there straight away.
+const googleAnswer = (() => {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (!p.has('state') || !(p.has('id_token') || p.has('error'))) return null;
+  history.replaceState(null, '', location.pathname);
+  const want = ls.get('signin', null); localStorage.removeItem('signin');
+  if (p.has('error')) return { error: p.get('error') === 'access_denied' ? 'Sign-in was cancelled' : 'Google sign-in failed: ' + p.get('error') };
+  try {
+    const claims = JSON.parse(atob(p.get('id_token').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    if (want && p.get('state') === want.state && claims.nonce === want.nonce) return { token: p.get('id_token') };
+  } catch {}
+  return { error: 'That sign-in did not start in this window. Please tap Sign in again.' };
+})();
+async function finishSignIn() {
+  if (googleAnswer.error) { toast(googleAnswer.error, 5000); return; }
+  syncStatus('Signing in…');
+  try {
+    await initCloud();
+    await FB.signInWithCredential(cloud.auth, FB.GoogleAuthProvider.credential(googleAnswer.token));
+    await enterLibrary();
+  } catch (e) { syncStatus(''); toast('Could not sign in: ' + cloudError(e), 7000); }
+}
+// Returns the role this account has, or '' when it was not invited. Makes the library on the very first sign-in.
+async function readLibrary(mayCreate) {
+  const u = cloud.auth.currentUser; let snap;
+  try { snap = await FB.getDoc(libRef()); }
+  catch (e) { if (e.code === 'permission-denied') return ''; throw e; }
+  if (!snap.exists()) {
+    if (!mayCreate) return '';
+    if (!(await confirmBox(`No library exists yet. Create it with ${u.email} as the owner? The owner decides who else can see it.`, 'Create my library'))) return '';
+    await FB.setDoc(libRef(), { owner: u.uid, ownerName: u.displayName || '', members: {}, createdAt: FB.serverTimestamp() });
+    snap = await FB.getDoc(libRef());
+  }
+  cloud.lib = snap.data();
+  return cloud.lib.owner === u.uid ? 'owner' : cloud.lib.members[u.email.toLowerCase()] || '';
+}
+function setAccount(role) {
+  const u = cloud.auth.currentUser;
+  ls.set('account', { uid: u.uid, email: u.email, name: u.displayName || '', role, owner: cloud.lib.ownerName || 'Shared' });
+  if (!ls.get('name', '') && u.displayName) { ls.set('name', u.displayName.split(' ')[0]); applyName(); }
+}
+async function clearLocal() {
+  await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = [];
+  ls.set('tombstones', {}); ls.set('cursor', null); ls.set('sharedLib', null);
+}
+async function enterLibrary() {
+  const role = await readLibrary(true), email = cloud.auth.currentUser.email;
+  if (!role) { cloud.denied = email; await FB.signOut(cloud.auth); syncStatus(''); render(); toast(`${email} has not been invited to this library`, 6000); return; }
+  cloud.denied = '';
+  if (!acct()) { // first sign-in here: decide what happens to books already on this device
+    const n = books.length, some = `${n} book${n === 1 ? '' : 's'}`;
+    ls.set('cursor', null);
+    if (ls.get('sharedLib', null)) await clearLocal(); // an old copy of someone else's shelf
+    else if (n && role !== 'owner') {
+      const add = role === 'edit' && await confirmBox(`Add the ${some} on this device to ${cloud.lib.ownerName || 'the shared'}’s library?`, 'Add them');
+      if (!add) {
+        if (!(await confirmBox(`The ${some} on this device will be replaced by the shared library. Save a backup first if you want to keep them. Continue?`, 'Replace'))) { await FB.signOut(cloud.auth); syncStatus(''); return; }
+        await clearLocal();
+      }
+    }
+    for (const k of ['driveOn', 'driveToken', 'syncPending', 'gclient']) localStorage.removeItem(k); // left over from Google Drive sync
+  }
+  else if (role === 'view' && pendingCount()) await clearLocal(); // no longer an editor: take the library as it is
+  setAccount(role); applyMode(); render();
+  await runSync(true);
+}
+async function signOutHere() {
+  if (navigator.onLine && pendingCount()) await runSync(false);
+  const n = pendingCount();
+  if (!(await confirmBox(n && !readOnly() ? `${n} change${n === 1 ? ' has' : 's have'} not reached your library yet and will be lost. Sign out anyway?`
+    : 'Sign out? The books are removed from this device and stay safe in your library.', 'Sign out'))) return;
+  while (sync.busy) await new Promise(r => setTimeout(r, 100));
+  clearTimeout(sync.timer); clearTimeout(sync.retry);
+  try { await initCloud(); await FB.signOut(cloud.auth); } catch (e) { toast('Could not sign out: ' + cloudError(e), 5000); return; }
+  localStorage.removeItem('account'); localStorage.removeItem('name'); applyName(); cloud.lib = null; await clearLocal();
+  $('setDlg').close(); applyMode(); render(); syncStatus(''); toast('Signed out');
+}
+
+const cloudError = e => ({
+  'permission-denied': 'the library refused access. The database rules may not be published yet.',
+  'resource-exhausted': 'today’s free limit is used up. Changes are saved here and will sync tomorrow.',
+  'auth/network-request-failed': 'no connection to Google.',
+  'auth/invalid-credential': 'Google’s answer was not accepted. Check the Client ID belongs to the Firebase project.'
+}[e.code] || e.message || String(e));
 
 function syncStatus(text) {
-  if (text) ls.set('syncStatus', text);
-  const on = ls.get('driveOn', false);
-  $('syncState').textContent = on ? (ls.get('syncStatus', '') || 'Connected') : 'Not connected. Your books are only on this device.';
-  $('syncConnect').hidden = on; $('syncJoin').hidden = on || !!shared(); $('syncNow').hidden = !on; $('syncOff').hidden = !on;
-  const pending = on && ls.get('syncPending', false);
-  $('avatar').classList.toggle('synced', on && !pending);
-  $('avatar').classList.toggle('pending', pending);
-  const needSignIn = on && pending && !(sync.token && sync.exp > Date.now() + 60000);
-  $('syncBanner').hidden = !(needSignIn && navigator.onLine);
+  if (text != null) ls.set('syncStatus', text);
+  const a = acct(), n = a ? pendingCount() : 0, lost = !!a && !!cloud.auth && !cloud.auth.currentUser;
+  $('syncState').textContent = a ? (lost ? 'Signed out. Sign in again to keep syncing.' : ls.get('syncStatus', '') || 'Signed in')
+    : ls.get('syncStatus', '') || (cloudOn() ? 'Not signed in.' : 'Your books are only on this device.');
+  $('acctName').textContent = a ? `${a.name ? a.name + ' · ' : ''}${a.email}` : '';
+  $('signInBtn').hidden = !cloudOn() || (!!a && !lost); $('syncNow').hidden = !a || lost; $('signOutBtn').hidden = !a;
+  $('avatar').classList.toggle('synced', !!a && !n && !lost);
+  $('avatar').classList.toggle('pending', !!a && (n > 0 || lost));
+  $('syncBanner').hidden = !(navigator.onLine && cloudOn() && (lost || (!a && books.length)));
+  $('syncBannerText').textContent = lost ? 'Sign in again to keep syncing' : 'Sign in to keep these books in your account';
 }
-async function getToken(interactive) {
-  const saved = ls.get('driveToken', null);
-  if (saved && saved.scope === scopeNow() && saved.exp > Date.now() + 60000) { sync.token = saved.token; sync.exp = saved.exp; sync.scope = saved.scope; }
-  if (sync.token && sync.exp > Date.now() + 60000 && sync.scope === scopeNow()) return sync.token;
-  if (sync.scope && sync.scope !== scopeNow()) { sync.token = null; }
-  if (!interactive) return null;
-  if (!clientId()) throw new Error('Add the Google sign-in Client ID in Settings first.');
-  if (!window.google?.accounts?.oauth2) await loadScript('https://accounts.google.com/gsi/client');
-  return new Promise((res, rej) => {
-    sync.client = google.accounts.oauth2.initTokenClient({
-      client_id: clientId(), scope: scopeNow(),
-      callback: r => {
-        if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || 'Sign-in cancelled'));
-        sync.token = r.access_token; sync.exp = Date.now() + (r.expires_in || 3600) * 1000;
-        sync.scope = scopeNow(); ls.set('driveToken', { token: sync.token, exp: sync.exp, scope: sync.scope }); res(sync.token);
-      },
-      error_callback: e => rej(new Error(e?.type === 'popup_closed' ? 'Sign-in window was closed' : (e?.message || 'Sign-in failed')))
-    });
-    sync.client.requestAccessToken({ prompt: ls.get('driveOn', false) && !sync.joining ? '' : 'consent' });
-  });
-}
-async function gfetch(url, opts = {}) {
-  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + sync.token } });
-  if (r.status === 401) { sync.token = null; ls.set('driveToken', null); throw Object.assign(new Error('Google sign-in expired'), { auth: true }); }
-  if (!r.ok) {
-    let msg = ''; try { const j = await r.json(); msg = j.error?.message || ''; } catch {}
-    if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) msg = 'The Google Drive API is not turned on in your Google Cloud project. Enable it, wait a minute, then tap Sync now.';
-    throw new Error(`Drive error ${r.status}${msg ? ': ' + msg : ''}`);
-  }
-  return r;
-}
-const q = x => encodeURIComponent(x);
-async function findAll(query) {
-  const out = []; let page = '';
-  do {
-    const r = await (await gfetch(`${DRIVE}/files?q=${q(query + ' and trashed=false')}&pageSize=1000&fields=nextPageToken,files(id,name)${page ? '&pageToken=' + page : ''}`)).json();
-    out.push(...r.files); page = r.nextPageToken || '';
-  } while (page);
-  return out;
-}
-async function ensureFolder(name, parent) {
-  const hit = await findAll(`name='${name}' and mimeType='${FOLDER}' and '${parent}' in parents`);
-  if (hit[0]) return hit[0].id;
-  const r = await gfetch(`${DRIVE}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, parents: [parent] }) });
-  return (await r.json()).id;
-}
-async function folders() {
-  if (shared()) return { root: shared().root, covers: shared().covers };
-  const root = await ensureFolder('Bookshelf', 'root');
-  return { root, covers: await ensureFolder('Covers', root) };
-}
-async function putFile(name, blob, id, parent) {
-  if (id) return (await (await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id`, { method: 'PATCH', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: await blob.arrayBuffer() })).json()).id;
-  const bd = 'bookshelf' + Math.random().toString(36).slice(2), type = blob.type || 'application/octet-stream';
-  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parent] })}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,
-    await blob.arrayBuffer(), `\r\n--${bd}--`]);
-  return (await (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${bd}` }, body: await body.arrayBuffer() })).json()).id;
-}
-async function runSync(interactive = false) {
-  if (sync.busy) { sync.again = true; return; }
-  if (!ls.get('driveOn', false) && !interactive) return;
-  sync.busy = true; $('syncNow').disabled = true;
-  try {
-    if (!navigator.onLine) { syncStatus(ls.get('syncPending', false) ? 'Offline. Changes are saved here and will sync when you are back online.' : 'Offline.'); return; }
-    if (!(await getToken(interactive))) { syncStatus('Google sign-in expired. Tap “Sync now”.'); return; }
-    const gen = sync.gen;
-    ls.set('driveOn', true); syncStatus('Syncing…');
-    const F = await folders();
-    const files = [...await findAll(`'${F.root}' in parents and mimeType!='${FOLDER}'`), ...await findAll(`'${F.covers}' in parents`)];
-    const byName = Object.fromEntries(files.map(f => [f.name, f.id]));
-    const remote = byName['library.json'] ? await (await gfetch(`${DRIVE}/files/${byName['library.json']}?alt=media`)).json() : { books: [], tombstones: {} };
-    const T = { ...remote.tombstones }; for (const [id, t] of Object.entries(tombs())) T[id] = Math.max(T[id] || 0, t);
-    const R = Object.fromEntries((remote.books || []).map(b => [b.id, b])), L = Object.fromEntries(books.map(b => [b.id, b]));
-    const out = [], toPut = [], toDel = [];
-    let down = 0, up = 0;
-    const ro = readOnly();
-    if (ro) { // view-only member: copy the owner's shelf, never write
-      for (const id of Object.keys(L)) if (!R[id]) toDel.push(id);
-      for (const r of Object.values(R)) {
-        const l = L[r.id];
-        if (l && (l.updatedAt || 0) === (r.updatedAt || 0) && coverVer(l) === coverVer(r)) continue;
-        const { _s, ...rec } = { ...r, cover: l?.cover ?? null };
-        const fid = byName['cover-' + r.id + '.jpg'];
-        if (!l || coverVer(r) !== coverVer(l)) rec.cover = fid && r.coverVer ? await (await gfetch(`${DRIVE}/files/${fid}?alt=media`)).blob() : null;
-        toPut.push(rec); down++;
-      }
-    }
-    for (const id of ro ? [] : new Set([...Object.keys(R), ...Object.keys(L)])) {
-      const l = L[id], r = R[id];
-      const newest = Math.max(l?.updatedAt || l?.addedAt || 0, r?.updatedAt || r?.addedAt || 0);
-      if (T[id] && T[id] >= newest) { if (l) toDel.push(id); if (byName['cover-' + id + '.jpg']) gfetch(`${DRIVE}/files/${byName['cover-' + id + '.jpg']}`, { method: 'DELETE' }).catch(() => {}); continue; }
-      const useRemote = r && (!l || (r.updatedAt || 0) > (l.updatedAt || 0));
-      if (useRemote) {
-        const { _s, ...rec } = { ...r, cover: l?.cover ?? null };
-        const fid = byName['cover-' + id + '.jpg'];
-        if (coverVer(r) !== (l ? coverVer(l) : -1) || (r.coverVer && !(rec.cover instanceof Blob) && fid)) {
-          rec.cover = fid && r.coverVer ? await (await gfetch(`${DRIVE}/files/${fid}?alt=media`)).blob() : null;
-        }
-        toPut.push(rec); down++;
-        const { cover, ...meta } = rec; out.push(meta);
-      } else {
-        const { _s, cover, ...meta } = l;
-        meta.coverVer = coverVer(l);
-        const fid = byName['cover-' + id + '.jpg'];
-        if (cover instanceof Blob && (!fid || !r || meta.coverVer !== coverVer(r))) { await putFile('cover-' + id + '.jpg', cover, fid, F.covers); up++; }
-        if (!(cover instanceof Blob) && fid && (!r || meta.coverVer !== coverVer(r))) gfetch(`${DRIVE}/files/${fid}`, { method: 'DELETE' }).catch(() => {});
-        if (!r || (l.updatedAt || 0) > (r.updatedAt || 0)) up++;
-        out.push(meta);
-      }
+
+/* ---------- Sync ---------- */
+async function pull() {
+  const T = tombs(), cur = ls.get('cursor', null), first = !cur, met = new Set();
+  // Look one minute back so a write that landed out of order is not missed; `recent` skips what we already have.
+  const recent = cur?.recent || {}, from = FB.Timestamp.fromMillis(Math.max(0, (cur?.ms || 0) - 60000));
+  let ms = cur?.ms || 0, last = null, changed = 0;
+  for (;;) {
+    const parts = [FB.where('rev', '>', from), FB.orderBy('rev'), ...(last ? [FB.startAfter(last)] : []), FB.limit(400)];
+    const snap = await FB.getDocs(FB.query(FB.collection(cloud.fs, 'library', 'main', 'books'), ...parts));
+    const byId = new Map(books.map(b => [b.id, b])), toPut = [], toDel = [];
+    for (const d of snap.docs) {
+      const { rev, ...r } = d.data(), key = rev.valueOf(); met.add(r.id); ms = Math.max(ms, rev.toMillis());
+      if (recent[r.id]?.key === key) continue;
+      recent[r.id] = { key, ms: rev.toMillis() };
+      if (T[r.id]) { if (r.deleted || T[r.id] < verOf(r)) delete T[r.id]; else continue; }
+      const l = byId.get(r.id), dirty = l && isDirty(l);
+      if (r.deleted) { if (l && !(dirty && verOf(l) > verOf(r))) toDel.push(r.id); continue; }
+      if (dirty && verOf(l) > verOf(r)) continue;                      // our newer edit goes up in push()
+      const same = l && verOf(l) === verOf(r) && coverVer(l) === coverVer(r);
+      if (same && !dirty) continue;
+      const ownNewCover = dirty && !same && coverVer(l) !== l.coverSynced;
+      toPut.push(same ? { ...strip(l), coverVer: coverVer(r), synced: verOf(r), coverSynced: coverVer(r) }
+        : { ...r, cover: r.coverVer && l ? l.cover ?? null : null, synced: verOf(r), coverSynced: r.coverVer ? (ownNewCover ? null : l?.coverSynced ?? null) : 0 });
+      if (!same) changed++;
     }
     if (toPut.length) await db.putMany(toPut);
-    for (const id of toDel) { await db.del(id); dropURL(id); }
+    for (const id of toDel) { await db.del(id); dropURL(id); changed++; }
     if (toPut.length || toDel.length) {
+      const put = new Map(toPut.map(b => [b.id, b])), del = new Set(toDel);
       toPut.forEach(b => dropURL(b.id));
-      books = (await db.all()).map(indexBook); render();
+      books = books.filter(b => !put.has(b.id) && !del.has(b.id)).concat(toPut.map(indexBook)); render();
     }
-    // Keep tombstones for 180 days.
-    const keep = Date.now() - 180 * 864e5; for (const k in T) if (T[k] < keep) delete T[k];
-    ls.set('tombstones', T);
-    if (!ro) await putFile('library.json', new Blob([JSON.stringify({ app: 'bookshelf', version: 1, savedAt: Date.now(), books: out, tombstones: T })], { type: 'application/json' }), byName['library.json'], F.root);
-    const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (gen === sync.gen) ls.set('syncPending', false);
-    sync.delay = 0; clearTimeout(sync.retry);
-    updateStorageInfo();
-    const n = ro ? (remote.books || []).length : out.length;
-    syncStatus(`${shared() ? `${shared().owner}’s library · ${shared().canEdit ? 'you can edit' : 'view only'} · ` : ''}Synced at ${when} · ${n} book${n === 1 ? '' : 's'}`);
-    if (interactive || down) toast(down ? `Synced: ${down} update${down === 1 ? '' : 's'} from Drive` : 'Synced with Google Drive');
+    last = snap.docs[snap.docs.length - 1];
+    if (snap.docs.length < 400) break;
+  }
+  if (first) for (const id in T) if (!met.has(id)) delete T[id];       // deleted here before the cloud ever had it
+  ls.set('tombstones', T);
+  for (const id in recent) if (recent[id].ms < ms - 60000) delete recent[id];
+  ls.set('cursor', { ms, recent });
+  return changed;
+}
+async function pullCovers() {
+  const want = books.filter(b => !isDirty(b) && b.coverVer && b.coverSynced !== b.coverVer);
+  let done = 0;
+  await pool(want, 6, async w => {
+    const s = await FB.getDoc(coverRef(w.id)), b = books.find(x => x.id === w.id);
+    if (!b || isDirty(b) || b.coverVer !== w.coverVer) return;         // changed meanwhile
+    b.cover = s.exists() ? new Blob([s.data().data.toUint8Array()], { type: 'image/jpeg' }) : null;
+    b.coverSynced = b.coverVer; dropURL(b.id); await db.put(strip(b));
+    if (++done % 24 === 0) { render(); syncStatus(`Fetching covers… ${done} of ${want.length}`); }
+  });
+  if (done) render();
+}
+// Covers live in the database, so keep them small: about 100 KB each.
+async function cloudCover(blob) {
+  const bmp = await createImageBitmap(blob); let out = null;
+  for (const [max, q] of [[700, .78], [600, .7], [480, .6], [360, .5]]) {
+    const s = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+    out = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+    if (out && out.size <= 140000) break;
+  }
+  return out;
+}
+async function push() {
+  const T = tombs(), ids = Object.keys(T), dirty = books.filter(isDirty), total = dirty.length;
+  for (const part of chunks(ids, 200)) {
+    const w = FB.writeBatch(cloud.fs);
+    for (const id of part) { w.set(bookRef(id), { id, deleted: true, updatedAt: T[id], rev: FB.serverTimestamp() }); w.delete(coverRef(id)); }
+    await w.commit();
+    const now = tombs(); part.forEach(id => { if (now[id] === T[id]) delete now[id]; }); ls.set('tombstones', now);
+  }
+  let sent = 0;
+  for (const part of chunks(dirty, 50)) {
+    const w = FB.writeBatch(cloud.fs), marks = [];
+    await pool(part, 4, async b => { // the picture goes first, so other devices never see a book whose cover is missing
+      const ver = coverVer(b), v = verOf(b);
+      const { cover, synced, coverSynced, ...meta } = strip(b);
+      if (ver !== (coverSynced ?? 0)) {
+        if (cover instanceof Blob) {
+          const small = await cloudCover(cover).catch(() => null);
+          if (small) await FB.setDoc(coverRef(b.id), { data: FB.Bytes.fromUint8Array(new Uint8Array(await small.arrayBuffer())), ver });
+          else meta.coverVer = 0;                                      // unreadable image: keep it here, send the book without it
+        } else await FB.deleteDoc(coverRef(b.id));
+      }
+      const rec = JSON.parse(JSON.stringify({ ...meta, coverVer: meta.coverVer === 0 ? 0 : ver, updatedAt: v }, (k, x) => typeof x === 'string' ? x.slice(0, 50000) : x));
+      w.set(bookRef(b.id), { ...rec, rev: FB.serverTimestamp() });
+      marks.push([b.id, v, ver]);
+    });
+    await w.commit();
+    const save = [];
+    for (const [id, v, ver] of marks) {
+      const b = books.find(x => x.id === id); if (!b) continue;
+      b.synced = v; if (!b.updatedAt) b.updatedAt = v;
+      if (coverVer(b) === ver) b.coverVer = ver;
+      b.coverSynced = ver; save.push(strip(b));
+    }
+    await db.putMany(save); sent += part.length;
+    if (total > 50) syncStatus(`Saving to your library… ${sent} of ${total}`);
+  }
+  return total + ids.length;
+}
+async function runSync(interactive = false) {
+  if (!cloudOn() || !acct()) return;
+  if (sync.busy) { sync.again = true; return; }
+  sync.busy = true; $('syncNow').disabled = true; clearTimeout(sync.retry);
+  try {
+    if (!navigator.onLine) { syncStatus(OFFLINE); return; }
+    await initCloud();
+    if (!cloud.auth.currentUser) { syncStatus(''); return; }
+    if (interactive) syncStatus('Syncing…');
+    const before = acct().role, role = await readLibrary(false);
+    if (!role) {
+      if (before === 'owner') throw Object.assign(new Error(), { code: 'permission-denied' });
+      cloud.denied = acct().email; localStorage.removeItem('account'); await FB.signOut(cloud.auth); await clearLocal();
+      applyMode(); render(); syncStatus(''); toast('The owner has removed your access to this library', 6000); return;
+    }
+    setAccount(role);
+    if (role !== before) { if (role === 'view') await clearLocal(); applyMode(); render(); }
+    const down = await pull();
+    const up = role === 'view' ? 0 : await push();
+    await pullCovers();
+    sync.delay = 0; updateStorageInfo(); listMembers();
+    syncStatus(`Synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${books.length} book${books.length === 1 ? '' : 's'}`);
+    if (interactive) toast(up > 1 ? `${up} changes saved to your library` : 'Up to date'); else if (down) toast(`${down} update${down === 1 ? '' : 's'} from your library`);
   } catch (e) {
-    const offline = !navigator.onLine || e instanceof TypeError; // fetch() throws TypeError when the network drops
-    syncStatus(e.auth ? 'Google sign-in expired. Tap “Sync now”.' : offline ? 'Offline. Changes are saved here and will sync when you are back online.' : 'Sync failed: ' + e.message + '. Retrying…');
-    if (!e.auth) { sync.delay = Math.min(300000, (sync.delay || 15000) * 2); clearTimeout(sync.retry); sync.retry = setTimeout(() => runSync(false), sync.delay); }
-    if (interactive) toast(e.message, 4000);
+    const offline = !navigator.onLine || e.code === 'unavailable' || e instanceof TypeError;
+    syncStatus(offline ? OFFLINE : 'Not synced: ' + cloudError(e));
+    sync.delay = Math.min(600000, (sync.delay || 15000) * 2); sync.retry = setTimeout(() => runSync(false), sync.delay);
+    if (interactive) toast(offline ? OFFLINE : 'Not synced: ' + cloudError(e), 5000);
   } finally {
     sync.busy = false; $('syncNow').disabled = false;
     if (sync.again) { sync.again = false; runSync(false); }
   }
 }
-// Every local change marks the library as "pending" and syncs within a second. If the phone is
-// offline the change waits on the device and goes up automatically when the connection returns.
+const OFFLINE = 'Offline. Changes are saved here and will sync when you are back online.';
+// Every local change goes up within a second, or as soon as the connection returns.
 function scheduleSync() {
-  if (!ls.get('driveOn', false) || readOnly()) return;
-  sync.gen++; ls.set('syncPending', true); syncStatus();
-  clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 800);
-}
-function disconnectDrive() {
-  try { if (sync.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(sync.token, () => {}); } catch {}
-  sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', ''); syncStatus();
-  toast('Disconnected. Your Drive copy is kept; books stay on this device.');
+  if (!acct() || readOnly()) return;
+  syncStatus(); clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 800);
 }
 
-/* ---------- Sharing (Google Drive permissions on the Bookshelf folder) ---------- */
-const APP_URL = 'https://prasunpk.github.io/bookshelf/?join=1';
-async function ownRoot() { if (!(await getToken(true))) throw new Error('Sign in first'); return (await folders()).root; }
-async function listMembers() {
-  const box = $('memberList'); if (!ls.get('driveOn', false) || shared()) { box.innerHTML = ''; return; }
-  try {
-    if (!(await getToken(false))) { box.innerHTML = '<p class="note small">Tap Sync now to see who has access.</p>'; return; }
-    const root = (await folders()).root;
-    const r = await (await gfetch(`${DRIVE}/files/${root}/permissions?fields=permissions(id,emailAddress,displayName,role)`)).json();
-    const people = (r.permissions || []).filter(x => x.role !== 'owner');
-    box.innerHTML = people.length ? people.map(x => `<div class="member"><span><b>${esc(x.displayName || x.emailAddress)}</b><small>${esc(x.emailAddress || '')} · ${x.role === 'reader' ? 'can view' : 'can edit'}</small></span><button class="btn ghost" data-unshare="${esc(x.id)}">Remove</button></div>`).join('')
-      : '<p class="note small">Nobody else has access yet.</p>';
-  } catch (e) { box.innerHTML = `<p class="note small">${esc(e.message)}</p>`; }
+/* ---------- Sharing ---------- */
+function listMembers() {
+  const box = $('memberList'); if (acct()?.role !== 'owner') { box.innerHTML = ''; return; }
+  if (!cloud.lib) { box.innerHTML = '<p class="note small">Connect to the internet to see who has access.</p>'; return; }
+  const people = Object.entries(cloud.lib.members).sort();
+  box.innerHTML = people.length ? people.map(([m, r]) => `<div class="member" data-member="${esc(m)}"><span><b>${esc(m)}</b></span>
+    <select data-role aria-label="Access for ${esc(m)}"><option value="view"${r === 'view' ? ' selected' : ''}>Can view</option><option value="edit"${r === 'edit' ? ' selected' : ''}>Can edit</option></select>
+    <button class="btn ghost" data-send>Send link</button><button class="btn ghost" data-unshare>Remove</button></div>`).join('')
+    : '<p class="note small">Nobody else has access yet.</p>';
+}
+async function setMember(email, role) { // role null removes the person
+  await initCloud();
+  await FB.updateDoc(libRef(), new FB.FieldPath('members', email), role || FB.deleteField());
+  if (role) cloud.lib.members[email] = role; else delete cloud.lib.members[email];
+  listMembers();
 }
 async function invite() {
-  const email = $('shareEmail').value.trim(), role = $('shareRole').value;
+  const email = $('shareEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Enter their Google account email'); return; }
+  if (email === acct().email.toLowerCase()) { toast('That is your own account'); return; }
+  if (!cloud.lib) { toast('Connect to the internet to invite people'); return; }
   $('shareBtn').disabled = true;
-  try {
-    if (!ls.get('driveOn', false)) await runSync(true);
-    const root = await ownRoot();
-    const msg = `I'm sharing my Bookshelf library with you. Open ${APP_URL} and tap "Open the shared library".`;
-    await gfetch(`${DRIVE}/files/${root}/permissions?sendNotificationEmail=true&emailMessage=${q(msg)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'user', role, emailAddress: email }) });
-    $('shareEmail').value = ''; toast(`Shared with ${email}`); listMembers();
-  } catch (e) { toast(e.message, 5000); } finally { $('shareBtn').disabled = false; }
+  try { await setMember(email, $('shareRole').value); $('shareEmail').value = ''; toast(`${email} now has access. Tap “Send link” to tell them.`, 5000); }
+  catch (e) { toast('Not shared: ' + cloudError(e), 5000); } finally { $('shareBtn').disabled = false; }
 }
-async function unshare(pid) {
-  if (!(await confirmBox('Remove this person’s access to your library?', 'Remove'))) return;
-  try { const root = await ownRoot(); await gfetch(`${DRIVE}/files/${root}/permissions/${pid}`, { method: 'DELETE' }); toast('Access removed'); listMembers(); }
-  catch (e) { toast(e.message, 5000); }
+async function sendLink(email) {
+  const text = `I'm sharing my Bookshelf library with you. Open the link and sign in with Google as ${email}.`;
+  if (navigator.share) { try { await navigator.share({ title: 'Bookshelf', text, url: APP_URL }); } catch {} return; }
+  location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('My Bookshelf library')}&body=${encodeURIComponent(text + '\n\n' + APP_URL)}`;
 }
-async function joinShared() {
-  if (shared()) { toast('You’re already in a shared library'); return; }
-  sync.joining = true;
-  try {
-    await getToken(true);
-    const list = await (await gfetch(`${DRIVE}/files?q=${q(`sharedWithMe and name='Bookshelf' and mimeType='${FOLDER}' and trashed=false`)}&fields=files(id,owners(displayName,emailAddress),capabilities(canEdit,canAddChildren))`)).json();
-    const libs = list.files || [];
-    if (!libs.length) { toast('No library has been shared with this Google account yet. Ask the owner to invite this exact email.', 6000); return; }
-    let pick = libs[0];
-    for (const f of libs) { if (await confirmBox(`Open ${f.owners?.[0]?.displayName || 'a shared'}’s library?`, 'Open')) { pick = f; break; } if (f === libs[libs.length - 1]) return; }
-    if (books.length && !(await confirmBox(`The ${books.length} book${books.length === 1 ? '' : 's'} on this device will be replaced by the shared library. Save a backup first if you want to keep them. Continue?`, 'Replace'))) return;
-    const cov = await (await gfetch(`${DRIVE}/files?q=${q(`'${pick.id}' in parents and name='Covers' and mimeType='${FOLDER}' and trashed=false`)}&fields=files(id)`)).json();
-    const canEdit = !!(pick.capabilities?.canEdit && pick.capabilities?.canAddChildren);
-    for (const b of books) { await db.del(b.id); dropURL(b.id); }
-    books = []; ls.set('tombstones', {}); ls.set('syncPending', false);
-    ls.set('sharedLib', { root: pick.id, covers: cov.files?.[0]?.id || '', owner: pick.owners?.[0]?.displayName || 'Shared', ownerEmail: pick.owners?.[0]?.emailAddress || '', canEdit });
-    ls.set('driveOn', true); applyMode(); render();
-    await runSync(true);
-  } catch (e) { toast(e.message, 5000); } finally { sync.joining = false; }
-}
-async function leaveShared() {
-  if (!(await confirmBox('Leave this shared library? Its books will be removed from this device (the owner keeps them).', 'Leave'))) return;
-  for (const b of books) { await db.del(b.id); dropURL(b.id); }
-  books = []; ls.set('sharedLib', null); ls.set('tombstones', {}); ls.set('syncPending', false);
-  sync.token = null; ls.set('driveToken', null); ls.set('driveOn', false); ls.set('syncStatus', '');
-  applyMode(); render(); syncStatus(); toast('Left the shared library');
-}
-// Owner / editor / viewer: what this device may do
+// Owner / editor / viewer: what this login may do
 function applyMode() {
-  const sh = shared();
+  const a = acct();
   document.body.classList.toggle('readonly', readOnly());
-  $('shareOwn').hidden = !!sh; $('shareJoin').hidden = !!sh; $('shareMember').hidden = !sh;
-  if (sh) $('shareMemberText').textContent = `You’re using ${sh.owner}’s library${sh.ownerEmail ? ` (${sh.ownerEmail})` : ''}. ${sh.canEdit ? 'You can add and edit books.' : 'You can browse and search; only the owner and editors can change it.'}`;
+  document.body.classList.toggle('guest', !!a && a.role !== 'owner');
+  $('shareOwn').hidden = $('shareHead').hidden = a?.role !== 'owner';
+  $('roleText').textContent = !a ? 'Sign in once on each phone or computer. Your books then appear on all of them, and you stay signed in until you sign out.'
+    : a.role === 'owner' ? 'This is your library. It is the same on every device where you sign in.'
+    : `You’re using ${a.owner}’s library. ${a.role === 'edit' ? 'You can add and edit books.' : 'You can browse and search; only the owner and editors can change it.'}`;
 }
 
 /* ---------- Backup ---------- */
@@ -947,7 +1037,7 @@ async function exportJson() {
   toast('Preparing backup…');
   const out = [];
   for (const b of books) {
-    const { _s, cover, ...rec } = b;
+    const { _s, cover, synced, coverSynced, ...rec } = b;
     if (cover instanceof Blob) rec.coverData = await blobToDataURL(cover);
     out.push(rec);
   }
@@ -972,7 +1062,8 @@ async function importJson(file) {
       if (!r || !r.id || !r.title) continue;
       const cur = books.find(b => b.id === r.id);
       if (cur && (cur.updatedAt || 0) > (r.updatedAt || 0)) continue;
-      const { coverData, ...rec } = r;
+      const { coverData, synced, coverSynced, ...rec } = r;
+      if (cur?.coverSynced != null) rec.coverSynced = cur.coverSynced;
       if (coverData) rec.cover = await dataURLToBlob(coverData);
       recs.push(rec); cur ? updated++ : added++;
     }
@@ -1008,7 +1099,7 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { listMembers(); $('gkey').value = ls.get('gkey', ''); $('gclient').value = ls.get('gclient', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+const openSettings = () => { listMembers(); $('gkey').value = ls.get('gkey', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 $('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
@@ -1066,28 +1157,31 @@ $('exportCsv').addEventListener('click', exportCsv);
 $('importFile').addEventListener('change', e => { importJson(e.target.files[0]); e.target.value = ''; });
 $('wipeBtn').addEventListener('click', async () => {
   if (!books.length) return;
-  if (!(await confirmBox(`Delete all ${books.length} books from this device? Save a backup first if you may want them back.`, 'Delete all'))) return;
+  if (!(await confirmBox(`Delete all ${books.length} books${acct() ? ' from your library, on every device' : ' from this device'}? Save a backup first if you may want them back.`, 'Delete all'))) return;
   addTomb(books.map(b => b.id)); scheduleSync();
   await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = []; render(); updateStorageInfo(); toast('All books deleted');
 });
 // Close sheets by tapping the dimmed backdrop.
 for (const id of ['detailDlg', 'setDlg', 'aboutDlg']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
-$('syncConnect').addEventListener('click', () => runSync(true));
+for (const id of ['signInBtn', 'emptySignIn']) $(id).addEventListener('click', signIn);
+$('syncBannerBtn').addEventListener('click', signIn);
 $('syncNow').addEventListener('click', () => runSync(true));
-$('syncOff').addEventListener('click', () => shared() ? leaveShared() : disconnectDrive());
+$('signOutBtn').addEventListener('click', signOutHere);
 $('shareBtn').addEventListener('click', invite);
-$('joinBtn').addEventListener('click', joinShared);
-$('syncJoin').addEventListener('click', joinShared);
-$('emptyJoin').addEventListener('click', joinShared);
-$('leaveBtn').addEventListener('click', leaveShared);
-$('memberList').addEventListener('click', e => { const b = e.target.closest('[data-unshare]'); if (b) unshare(b.dataset.unshare); });
-$('gclient').addEventListener('change', e => ls.set('gclient', e.target.value.trim()));
+$('memberList').addEventListener('click', async e => {
+  const m = e.target.closest('[data-member]')?.dataset.member; if (!m) return;
+  if (e.target.closest('[data-send]')) sendLink(m);
+  if (e.target.closest('[data-unshare]') && await confirmBox(`Remove ${m} from your library?`, 'Remove')) setMember(m, null).then(() => toast('Access removed'), x => toast('Not removed: ' + cloudError(x), 5000));
+});
+$('memberList').addEventListener('change', e => {
+  const m = e.target.closest('[data-member]')?.dataset.member; if (!m) return;
+  setMember(m, e.target.value).then(() => toast('Access changed'), x => { toast('Not changed: ' + cloudError(x), 5000); listMembers(); });
+});
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false); });
 addEventListener('online', () => { syncStatus(); runSync(false); });
-addEventListener('offline', () => syncStatus(ls.get('driveOn', false) ? 'Offline. Changes are saved here and will sync when you are back online.' : ''));
-setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 120000); // pick up changes from other devices
-$('syncBannerBtn').addEventListener('click', () => runSync(true));
+addEventListener('offline', () => syncStatus(acct() ? OFFLINE : null));
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 60000); // pick up changes from other devices
 
 // One-time: books saved earlier in English letters (Taranatha tantrika samagra) get their own script back,
 // unless the title or author was edited by hand.
@@ -1129,17 +1223,12 @@ async function nativeScriptMigration() {
     }
     try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
   }
-  applyMode(); render(); syncStatus(); runSync(false);
-  if (clientId() && navigator.onLine) setTimeout(() => loadScript('https://accounts.google.com/gsi/client').catch(() => {}), 1500); // ready for sign-in taps
+  applyMode(); render(); syncStatus(); googleAnswer ? finishSignIn() : runSync(false);
   nativeScriptMigration();
   try { await navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   const params = new URLSearchParams(location.search);
-  if (params.get('action') === 'scan') openScanner(handleScanned);
-  if (params.get('action') === 'add') openEdit();
-  if (params.get('join') && !shared()) {
-    history.replaceState(null, '', location.pathname);
-    if (await confirmBox('Open the library that was shared with you? Sign in with the Google account the invite was sent to.', 'Open the shared library')) joinShared();
-  }
+  if (params.get('action') === 'scan' && !needsLogin()) openScanner(handleScanned);
+  if (params.get('action') === 'add' && !needsLogin()) openEdit();
 })();
 }

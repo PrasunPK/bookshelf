@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bookshelf</title>
-<meta name="description" content="A private, offline catalog of your physical books. Scan a barcode, snap a cover, search instantly.">
+<meta name="description" content="A private catalog of your physical books. Scan a barcode, snap a cover, search instantly.">
 <meta name="theme-color" content="#12111c" id="themeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=28">
+<link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -122,13 +122,12 @@
     </header>
 
     <div id="syncBanner" class="syncbanner" hidden>
-      <span>Changes waiting to sync to Google Drive</span>
-      <button class="btn solid" id="syncBannerBtn">Sync now</button>
+      <span id="syncBannerText"></span>
+      <button class="btn solid" id="syncBannerBtn">Sign in</button>
     </div>
     <main id="list" class="grid" aria-live="polite"></main>
 
     <section id="empty" class="empty" hidden>
-      <p class="joinhint top">Someone shared their library with you? <button type="button" class="linkbtn" id="emptyJoin">Open a shared library</button></p>
       <svg class="hero" viewBox="0 0 640 300" role="img" aria-label="An open book glowing on a desk, with a plant, a mug and a stack of books">
         <defs>
           <radialGradient id="g-glow" cx=".5" cy=".55" r=".5"><stop offset="0" stop-color="#ffc56b" stop-opacity=".75"/><stop offset=".45" stop-color="#ff9e45" stop-opacity=".18"/><stop offset="1" stop-color="#ff9e45" stop-opacity="0"/></radialGradient>
@@ -172,8 +171,9 @@
           <circle cx="320" cy="110" r="2"/><circle cx="350" cy="95" r="1.6"/><circle cx="375" cy="140" r="2"/><circle cx="298" cy="160" r="1.6"/><circle cx="372" cy="70" r="1.4"/><circle cx="290" cy="70" r="1.4"/><circle cx="420" cy="130" r="1.6"/><circle cx="250" cy="120" r="1.2"/>
         </g>
       </svg>
-      <h2>Your shelf is <em>empty.</em></h2>
-      <p>Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.</p>
+      <h2 id="emptyTitle"></h2>
+      <p id="emptyText"></p>
+      <button class="btn violet" id="emptySignIn">Sign in with Google</button>
       <div class="cta">
         <span class="flick" aria-hidden="true"></span>
         <button class="btn violet" id="emptyScan"><svg class="i"><use href="#i-scan"/></svg>Scan</button>
@@ -302,44 +302,32 @@
     <button type="button" class="btn solid" id="setClose">Done</button>
   </div>
   <div class="sheetbody">
-    <h3 id="sharedHead">Shared library</h3>
-    <div id="shareJoin" class="syncbox">
-      <p class="note">If someone invited you to their library, open it here. It replaces the books on this device.</p>
-      <button class="btn solid" id="joinBtn">Open a library shared with me</button>
-    </div>
-    <div id="shareMember" class="syncbox" hidden>
-      <p id="shareMemberText" class="note"></p>
-      <button class="btn" id="leaveBtn">Leave shared library</button>
-    </div>
-    <p id="storageInfo" class="note"></p>
-    <h3>You</h3>
-    <label>Your name (shows as the initial in the top corner) <input id="userName" autocomplete="given-name" placeholder="Optional"></label>
-    <h3>Google Drive sync</h3>
+    <h3>Account</h3>
     <div class="syncbox">
+      <p id="acctName" class="acctname"></p>
       <p id="syncState" class="syncstate"></p>
-      <p class="note">Keeps your books and covers in a “Bookshelf” folder in your own Google Drive, and syncs every phone or computer you connect. Free, no server.</p>
+      <p id="roleText" class="note"></p>
       <div class="stack-btns">
-        <button class="btn solid" id="syncConnect">Connect my Google Drive</button>
-        <button class="btn" id="syncJoin">Open a library shared with me</button>
+        <button class="btn solid" id="signInBtn">Sign in with Google</button>
         <button class="btn solid" id="syncNow" hidden>Sync now</button>
-        <button class="btn" id="syncOff" hidden>Disconnect</button>
+        <button class="btn" id="signOutBtn" hidden>Sign out</button>
       </div>
-      <details class="adv"><summary>Sign-in setup</summary>
-        <label>Google sign-in Client ID <input id="gclient" autocomplete="off" placeholder="….apps.googleusercontent.com"></label>
-      </details>
     </div>
-    <h3>Share your library</h3>
-    <div id="shareOwn" class="syncbox">
+    <h3 id="shareHead" hidden>Share your library</h3>
+    <div id="shareOwn" class="syncbox" hidden>
       <p class="note">Invite people by their Google account. They open this app, sign in with Google and see your shelf. Choose whether each person can only view it or also add and edit books.</p>
       <div class="sharerow">
-        <input id="shareEmail" type="email" autocomplete="off" placeholder="friend@gmail.com">
-        <select id="shareRole"><option value="reader">Can view</option><option value="writer">Can edit</option></select>
+        <input id="shareEmail" type="email" autocomplete="off" placeholder="friend@gmail.com" aria-label="Their Google account email">
+        <select id="shareRole" aria-label="Access"><option value="view">Can view</option><option value="edit">Can edit</option></select>
       </div>
       <button class="btn solid" id="shareBtn">Invite</button>
       <div id="memberList"></div>
     </div>
+    <p id="storageInfo" class="note"></p>
+    <h3>You</h3>
+    <label>Your name (shows as the initial in the top corner) <input id="userName" autocomplete="given-name" placeholder="Optional"></label>
     <h3>Backup</h3>
-    <p class="note">Your books live only on this device. Save a backup file now and then (to Google Drive, iCloud or email) so you never lose them, and to move them to another phone.</p>
+    <p class="note">A backup file is your own copy of every book and cover. Save one now and then to Google Drive, iCloud or email.</p>
     <div class="stack-btns">
       <button class="btn solid" id="exportJson">Save full backup (with covers)</button>
       <button class="btn" id="exportCsv">Export spreadsheet (CSV)</button>
@@ -349,8 +337,8 @@
     <p class="note">Lookups use Open Library and Google Books. Google Books knows far more titles (including Indian books) but needs a free API key: Google Cloud Console › enable “Books API” › Credentials › Create API key. Paste it here.</p>
     <label>Google Books API key <input id="gkey" autocomplete="off" placeholder="Paste key (starts with AIza…)"></label>
     <h3>Danger zone</h3>
-    <button class="btn danger" id="wipeBtn">Delete all books on this device</button>
-    <p class="note small">Bookshelf v1 · works offline · no account, no server.</p>
+    <button class="btn danger" id="wipeBtn">Delete all books</button>
+    <p class="note small">Bookshelf · works offline.</p>
   </div>
 </div></div>
 
@@ -361,7 +349,7 @@
     <svg class="logomark big"><use href="#logo"/></svg>
     <h3 class="serif">Bookshelf</h3>
     <p>A private catalog of the books on your shelves. Scan a barcode or snap a cover, and find any book in a second.</p>
-    <p class="note">Everything stays on this device: no account, no server, no cost. Book details come from Open Library and Google Books. Barcode reading uses ZXing.</p>
+    <p class="note">Your books are kept in your own free online library and copied to each device where you sign in. Only you and the people you invite can open it. Book details come from Open Library and Google Books. Barcode reading uses ZXing.</p>
     <p class="note small">Tip: add it to your Home Screen from the Share menu to use it like an app, even offline.</p>
   </div>
 </div></div>
@@ -377,7 +365,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=28"></script>
-<script src="app.js?v=28"></script>
+<script src="config.js?v=29"></script>
+<script src="app.js?v=29"></script>
 </body>
 </html>

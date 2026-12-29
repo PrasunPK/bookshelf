@@ -311,6 +311,12 @@ textarea{resize:vertical}
 body.readonly #navScan,body.readonly #navAdd,body.readonly #emptyScan,body.readonly #emptyAdd,body.readonly #detailEdit,
 body.readonly .qs,body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}
 
-.joinhint{margin:0 auto 10px;text-align:center;font-size:14px;color:var(--muted);padding:10px 16px;border:1px solid rgb(139 108 255/.35);border-radius:999px;background:rgb(139 108 255/.08);width:fit-content;max-width:100%}
-.linkbtn{background:none;border:0;padding:0;color:var(--accent,#8b6cff);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
-body.readonly .joinhint,.app.shared .joinhint{display:none}
+
+/* sign-in */
+#emptySignIn,body.login .cta,body.login .bottom,body.login .chips,body.login .sortrow,body.login .search{display:none}
+body.login #emptySignIn{display:inline-flex;margin:18px auto 0}
+.acctname{font-weight:600;overflow-wrap:anywhere}.acctname:empty{display:none}
+.member{flex-wrap:wrap}.member span{flex:1 1 100%}.member b{overflow-wrap:anywhere}.member select{flex:1 1 110px;width:auto}
+body.guest #wipeBtn{display:none}
+body.login .searchrow{justify-content:flex-end}
+.member .btn{padding:0 10px}
