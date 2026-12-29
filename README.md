@@ -34,5 +34,5 @@ URL: `https://<you>.github.io/<repo>/`
 Then on the phone: open the URL → Share / ⋮ menu → **Add to Home Screen**.
 
 ## Files
-`index.html`, `styles.css`, `app.js` (all app logic), `sw.js` (only removes the offline cache of earlier versions; bump the `?v=` numbers in `index.html` after edits),
+`index.html`, `styles.css`, `app.js` (all app logic), `sw.js` (only removes the offline cache of earlier versions; bump the `?v=` numbers in `index.html` and `app.js` after edits; that number is also the minor version shown in About), `version.js` (GitHub Pages' Jekyll build writes the published commit into it, so do not add a `.nojekyll` file),
 `manifest.webmanifest`, `icons/`, `vendor/firebase.js` (Firebase JS SDK 13.5.1, Auth + Firestore Lite, bundled with esbuild, Apache-2.0), `vendor/barcode-detector.js` + `vendor/zxing_reader.wasm` (barcode-detector 3.2.5 / zxing-wasm 3.1.8, MIT; ZXing-C++ Apache-2.0).

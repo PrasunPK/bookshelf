@@ -768,7 +768,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=37');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=38');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -1190,8 +1190,9 @@ $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
 const openSettings = () => { if (acct()?.role === 'owner') readyDrive()?.catch(() => {}); listMembers(); $('gkey').value = ls.get('gkey', ''); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
-// The version is the ?v= number app.js was loaded with, so it always names the code that is running.
-$('appVersion').textContent = 'Version ' + new URL(document.currentScript.src).searchParams.get('v');
+// major.minor (commit). The minor number is the ?v= app.js was loaded with; version.js supplies the published commit.
+const MAJOR = 1;
+$('appVersion').textContent = `Version ${MAJOR}.${new URL(document.currentScript.src).searchParams.get('v')}` + (window.BUILD_SHA ? ` (${window.BUILD_SHA.slice(0, 7)})` : '');
 for (const id of ['sideAbout', 'setAbout']) $(id).addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
 $('emptyScan').addEventListener('click', () => openScanner(handleScanned));
