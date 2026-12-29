@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=34">
+<link rel="stylesheet" href="styles.css?v=35">
 </head>
 <body class="login">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -209,7 +209,15 @@
       <h2 id="editTitle">Add book</h2>
       <button type="submit" class="btn solid" id="editSave">Save</button>
     </div>
-    <div class="sheetbody">
+    <div class="editbody">
+      <div class="dtabs" role="tablist" id="editTabs">
+        <button type="button" role="tab" id="etab-book" data-tab="book" aria-controls="epanel-book">Book</button>
+        <button type="button" role="tab" id="etab-cover" data-tab="cover" aria-controls="epanel-cover">Cover</button>
+        <button type="button" role="tab" id="etab-details" data-tab="details" aria-controls="epanel-details">Details</button>
+        <button type="button" role="tab" id="etab-copy" data-tab="copy" aria-controls="epanel-copy">My copy</button>
+        <button type="button" role="tab" id="etab-notes" data-tab="notes" aria-controls="epanel-notes">Notes</button>
+      </div>
+      <div class="epanel" role="tabpanel" id="epanel-book" aria-labelledby="etab-book">
       <div class="isbnrow">
         <label class="grow">ISBN
           <input id="f_isbn" name="isbn" inputmode="numeric" autocomplete="off" placeholder="978…">
@@ -220,7 +228,11 @@
         </button>
       </div>
       <p id="lookupMsg" class="note"></p>
-
+      <label>Title <input id="f_title" name="title" required></label>
+      <label>Author(s) <input id="f_authors" name="authors" placeholder="Separate with commas"></label>
+      <label>Subtitle <input id="f_subtitle" name="subtitle"></label>
+      </div>
+      <div class="epanel" role="tabpanel" id="epanel-cover" aria-labelledby="etab-cover">
       <div class="coverrow">
         <div id="coverPreview" class="cover big"></div>
         <div class="coverbtns">
@@ -230,39 +242,42 @@
           <button type="button" class="btn ghost" id="coverRemove">Remove cover</button>
         </div>
       </div>
-
       <div id="coverLinkRow" class="linkrow" hidden>
         <input id="coverLink" type="url" inputmode="url" placeholder="Paste a cover image link (long-press an image › Copy link)">
         <button type="button" class="btn solid" id="coverLinkUse">Use</button>
       </div>
-      <label>Title <input id="f_title" name="title" required></label>
-      <label>Subtitle <input id="f_subtitle" name="subtitle"></label>
-      <label>Author(s) <input id="f_authors" name="authors" placeholder="Separate with commas"></label>
+      </div>
+      <div class="epanel" role="tabpanel" id="epanel-details" aria-labelledby="etab-details">
+      <label>Publisher <input id="f_publisher" name="publisher"></label>
       <div class="two">
-        <label>Publisher <input id="f_publisher" name="publisher"></label>
         <label>Year <input id="f_year" name="year" inputmode="numeric"></label>
-      </div>
-      <div class="two">
         <label>Pages <input id="f_pages" name="pages" inputmode="numeric"></label>
-        <label>Language <input id="f_language" name="language"></label>
       </div>
+      <label>Language <input id="f_language" name="language"></label>
+      </div>
+      <div class="epanel" role="tabpanel" id="epanel-copy" aria-labelledby="etab-copy">
       <label class="switch">Lent out <input type="checkbox" role="switch" id="f_lent"></label>
       <label id="lentRow">Lent to <input id="f_lentTo" name="lentTo" placeholder="Name"></label>
+      <div class="two">
+        <label>Shelf / location <input id="f_shelf" name="shelf" list="shelfList" placeholder="Living room, shelf 2"></label>
+        <label>Copies <input id="f_copies" name="copies" inputmode="numeric" value="1"></label>
+      </div>
+      <div class="two">
       <label>Rating
         <select id="f_rating" name="rating">
           <option value="0">None</option><option value="1">★</option><option value="2">★★</option>
           <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
         </select>
       </label>
-      <div class="two">
-        <label>Shelf / location <input id="f_shelf" name="shelf" list="shelfList" placeholder="Living room, shelf 2"></label>
-        <label>Copies <input id="f_copies" name="copies" inputmode="numeric" value="1"></label>
+      <label>Tags <input id="f_tags" name="tags" placeholder="fiction, signed, gift"></label>
       </div>
       <datalist id="shelfList"></datalist>
-      <label>Tags <input id="f_tags" name="tags" placeholder="fiction, signed, gift"></label>
+      <button type="button" class="btn danger" id="deleteBtn" hidden>Delete this book</button>
+      </div>
+      <div class="epanel" role="tabpanel" id="epanel-notes" aria-labelledby="etab-notes">
       <label>Description <textarea id="f_description" name="description" rows="4"></textarea></label>
       <label>My notes <textarea id="f_notes" name="notes" rows="3"></textarea></label>
-      <button type="button" class="btn danger" id="deleteBtn" hidden>Delete this book</button>
+      </div>
     </div>
   </form>
 </div></div>
@@ -349,7 +364,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="config.js?v=35"></script>
+<script src="app.js?v=35"></script>
 </body>
 </html>

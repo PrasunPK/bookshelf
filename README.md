@@ -8,7 +8,7 @@ A Progressive Web App (PWA). Plain HTML/CSS/JS, no build step. The library lives
 - **Your own cover photo**: take a picture or pick one; it is resized to ~900px JPEG to save space.
 - **Fast search** across title, author, ISBN, tags, shelf, notes, lent-to (accent-insensitive, multi-word), plus a Lent out filter, shelf filter, sort, grid or list view.
 - **Lent out**: one switch on each book's page, with who has it.
-- **History**: each book's page shows who added, edited, lent out or took back the book, and when. Entries are stored inside the book itself (`history`), so no extra rules or storage are needed. Changes made before version 34 were not recorded.
+- **History**: the History tab on each book's page shows who added, edited, lent out or took back the book, and when. Entries are stored inside the book itself (`history`), so no extra rules or storage are needed. Changes made before version 34 were not recorded.
 - **Duplicate check**: scanning a book you already own opens it instead.
 - **Backup / restore** to a single JSON file (covers included) and **CSV export** for spreadsheets.
 - Can be **installed to the home screen**.
