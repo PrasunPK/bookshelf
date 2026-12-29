@@ -91,8 +91,8 @@ const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const STATUSES = [['', 'All'], ['unread', 'Unread'], ['reading', 'Reading'], ['read', 'Read'], ['lent', 'Lent out'], ['wishlist', 'Wishlist']];
-const STATUS_LABEL = Object.fromEntries(STATUSES);
+// A book is either lent out (status 'lent') or not. Older books may still carry read/unread/wishlist: that counts as not lent.
+const isLent = b => b.status === 'lent';
 const PAGE = 120;
 
 /* ---------- Modals ----------
@@ -119,7 +119,7 @@ addEventListener('keydown', e => {
 let books = [];
 const urls = new Map();           // id -> object URL for cover blob
 let shown = PAGE;
-const ui = { q: '', status: '', shelf: '', sort: ls.get('sort', 'added'), view: ls.get('view', 'grid') };
+const ui = { q: '', lent: false, shelf: '', sort: ls.get('sort', 'added'), view: ls.get('view', 'grid') };
 
 function coverURL(b) {
   if (b.cover instanceof Blob) {
@@ -134,7 +134,7 @@ function indexBook(b) {
   const lat = [b.title, b.subtitle, (b.authors || []).join(' '), b.publisher].map(toLatin).join(' ');
   b._s = norm([b.title, b.subtitle, (b.authors || []).join(' '), b.isbn, b.isbn10, b.publisher, b.year, lat,
     b.latin?.title, (b.latin?.authors || []).join(' '),
-    (b.tags || []).join(' '), (b.categories || []).join(' '), b.shelf, b.notes, b.lentTo, STATUS_LABEL[b.status]].join(' | '));
+    (b.tags || []).join(' '), (b.categories || []).join(' '), b.shelf, b.notes, isLent(b) ? 'Lent out ' + (b.lentTo || '') : ''].join(' | '));
   return b;
 }
 const authorStr = b => (b.authors || []).join(', ');
@@ -144,7 +144,7 @@ const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCod
 function filtered() {
   const terms = norm(ui.q).split(/\s+/).filter(Boolean);
   let out = books.filter(b =>
-    (!ui.status || b.status === ui.status) &&
+    (!ui.lent || isLent(b)) &&
     (!ui.shelf || (b.shelf || '') === ui.shelf) &&
     terms.every(t => b._s.includes(t)));
   const by = {
@@ -204,27 +204,25 @@ function render() {
   const slice = items.slice(0, shown);
   list.innerHTML = slice.map(b => `
     <button class="book" data-id="${esc(b.id)}">
-      <div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}${b.status && b.status !== 'unread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS_LABEL[b.status])}</span>` : ''}</div>
+      <div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}${isLent(b) ? '<span class="badge">Lent out</span>' : ''}</div>
       <div>
         <div class="t">${esc(b.title || 'Untitled')}</div>
         <div class="a">${esc(authorStr(b))}</div>
-        <div class="meta">${esc([b.year, b.shelf, STATUS_LABEL[b.status]].filter(Boolean).join(' · '))}</div>
+        <div class="meta">${esc([b.year, b.shelf, isLent(b) ? 'Lent out' : ''].filter(Boolean).join(' · '))}</div>
       </div>
     </button>`).join('') +
     (items.length > shown ? `<button class="btn more" id="moreBtn">Show ${Math.min(PAGE, items.length - shown)} more of ${items.length - shown}</button>` : '') +
-    (books.length && !items.length ? `<p class="empty" style="grid-column:1/-1">No books match “${esc(ui.q)}”.</p>` : '');
+    (books.length && !items.length ? `<p class="empty" style="grid-column:1/-1">${ui.q ? `No books match “${esc(ui.q)}”.` : ui.lent ? 'No books are lent out.' : 'No books here.'}</p>` : '');
   renderChips(); watchCovers(list);
 }
 
-const ICON = { '': 'grid', unread: 'unread', reading: 'reading', read: 'check', lent: 'lent', wishlist: 'heart' };
-const SIDE_ICON = { ...ICON, '': 'grid', read: 'read' };
 const ico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 function renderChips() {
-  const counts = {}; books.forEach(b => counts[b.status] = (counts[b.status] || 0) + 1);
-  $('chips').innerHTML = STATUSES.map(([k, l]) =>
-    `<button class="chip" data-status="${k}" aria-pressed="${ui.status === k}">${k ? ico(ICON[k]) : ''}${l}${k ? ` <span class="n">${counts[k] || 0}</span>` : ''}</button>`).join('');
-  $('sidenav').innerHTML = STATUSES.map(([k, l]) =>
-    `<button class="snav" data-status="${k}" aria-pressed="${ui.status === k}">${ico(SIDE_ICON[k])}<span>${k ? l : 'All Books'}</span><b class="cnt">${k ? counts[k] || 0 : books.length}</b></button>`).join('');
+  const filters = [['', 'All', 'All Books', 'grid', books.length, !ui.lent], ['lent', 'Lent out', 'Lent out', 'lent', books.filter(isLent).length, ui.lent]];
+  $('chips').innerHTML = filters.map(([k, l, , i, n, on]) =>
+    `<button class="chip" data-filter="${k}" aria-pressed="${on}">${k ? `${ico(i)}${l} <span class="n">${n}</span>` : l}</button>`).join('');
+  $('sidenav').innerHTML = filters.map(([k, , l, i, n, on]) =>
+    `<button class="snav" data-filter="${k}" aria-pressed="${on}">${ico(i)}<span>${l}</span><b class="cnt">${n}</b></button>`).join('');
   const shelves = [...new Set(books.map(b => b.shelf).filter(Boolean))].sort();
   const sf = $('shelfFilter');
   sf.innerHTML = `<option value="">All shelves</option>` + shelves.map(s => `<option ${s === ui.shelf ? 'selected' : ''}>${esc(s)}</option>`).join('');
@@ -389,19 +387,20 @@ let lastShelf = '';
 let editing = null;      // book being edited (copy)
 let draftCover = undefined; // Blob | null (removed) | undefined (unchanged)
 let draftCoverUrl = '';
-const F = ['isbn', 'title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'status', 'rating', 'lentTo', 'shelf', 'copies', 'tags', 'description', 'notes'];
+const F = ['isbn', 'title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'rating', 'lentTo', 'shelf', 'copies', 'tags', 'description', 'notes'];
 
 function openEdit(b = null, preset = {}) {
   if (readOnly()) { toast('This shared library is view only'); return; }
   if (needsLogin()) { toast('Sign in first'); return; }
-  editing = b ? { ...b } : { id: crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2), status: 'unread', copies: 1, addedAt: Date.now() };
+  editing = b ? { ...b } : { id: crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2), status: '', copies: 1, addedAt: Date.now() };
   draftCover = undefined; draftCoverUrl = editing.coverUrl || '';
   const v = { ...editing, ...preset };
   for (const k of F) {
     const el = $('f_' + k); let val = v[k];
     if (Array.isArray(val)) val = val.join(', ');
-    el.value = val ?? (k === 'status' ? 'unread' : k === 'rating' ? '0' : '');
+    el.value = val ?? (k === 'rating' ? '0' : '');
   }
+  $('f_lent').checked = isLent(editing); if (!isLent(editing)) $('f_lentTo').value = '';
   if (preset.shelf == null && !b) $('f_shelf').value = lastShelf;
   $('editTitle').textContent = b ? 'Edit book' : 'Add book';
   $('deleteBtn').hidden = !b; $('lookupMsg').textContent = '';
@@ -410,7 +409,7 @@ function openEdit(b = null, preset = {}) {
   $('editDlg').showModal();
   if (!b && !preset.isbn) setTimeout(() => $('f_isbn').focus(), 50);
 }
-function updateLentRow() { $('lentRow').hidden = $('f_status').value !== 'lent'; }
+function updateLentRow() { $('lentRow').hidden = !$('f_lent').checked; }
 function updateCoverPreview() {
   let src = '';
   if (draftCover instanceof Blob) src = URL.createObjectURL(draftCover);
@@ -472,6 +471,7 @@ async function saveEdit(ev) {
   const isbn = toIsbn13(v.isbn);
   const b = {
     ...editing, ...v,
+    status: $('f_lent').checked ? 'lent' : '', lentTo: $('f_lent').checked ? v.lentTo : '',
     isbn, isbn10: isbn.length === 13 ? isbn13to10(isbn) : '',
     authors: list(v.authors), tags: list(v.tags),
     rating: +v.rating || 0, copies: Math.max(1, parseInt(v.copies) || 1),
@@ -500,7 +500,7 @@ let detailId = null;
 function openDetail(id) {
   const b = books.find(x => x.id === id); if (!b) return;
   detailId = id;
-  const facts = [['Status', STATUS_LABEL[b.status] + (b.status === 'lent' && b.lentTo ? ` to ${b.lentTo}` : '')],
+  const facts = [['Lent to', isLent(b) && readOnly() ? b.lentTo || 'Someone' : ''],
     ['Shelf', b.shelf], ['ISBN', [b.isbn, b.isbn10].filter(Boolean).join(' / ')], ['Publisher', b.publisher],
     ['Year', b.year], ['Pages', b.pages], ['Language', b.language], ['Copies', b.copies > 1 ? b.copies : ''],
     ['Added', b.addedAt ? new Date(b.addedAt).toLocaleDateString() : '']].filter(f => f[1]);
@@ -513,9 +513,12 @@ function openDetail(id) {
         ${b.latin?.title && INDIC_RE.test(b.title) ? `<p class="sub latin">${esc(b.latin.title)}${b.latin.authors?.length ? ' · ' + esc(b.latin.authors.join(', ')) : ''}</p>` : ''}
         <div class="tags">${(b.authors || []).map(a => `<button class="tag" data-q="${esc(a)}">${esc(a)}</button>`).join('')}</div>
         ${b.rating ? `<div class="stars" aria-label="${b.rating} stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}
-        <div class="qs">${STATUSES.slice(1, 4).map(([k, l]) => `<button class="btn ${b.status === k ? 'solid' : ''}" data-set="${k}">${l}</button>`).join('')}</div>
       </div>
     </div>
+    ${readOnly() ? '' : `<div class="lentbox">
+      <label class="switch">Lent out <input type="checkbox" role="switch" id="lentSwitch" ${isLent(b) ? 'checked' : ''}></label>
+      ${isLent(b) ? `<form id="lentForm"><input id="lentName" aria-label="Lent to" placeholder="Lent to: name and date" value="${esc(b.lentTo || '')}" enterkeyhint="done"><button class="btn solid">Save</button></form>` : ''}
+    </div>`}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${(b.tags || []).length ? `<div class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
     ${b.notes ? `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>` : ''}
@@ -523,10 +526,14 @@ function openDetail(id) {
     ${readOnly() ? '' : '<button type="button" class="btn danger wide" id="detailDelete">Delete this book</button>'}`;
   $('detailDlg').showModal(); watchCovers($('detailBody'));
 }
-async function quickStatus(k) {
+async function setLent(lent, lentTo) {
   const b = books.find(x => x.id === detailId); if (!b || readOnly()) return;
-  try { await storeBook({ ...b, status: k, updatedAt: Date.now() }, false); } catch (e) { toast('Not saved: ' + cloudError(e), 5000); return; }
-  render(); openDetail(b.id);
+  const lock = on => $('detailBody').querySelectorAll('.lentbox input, .lentbox button').forEach(el => { el.disabled = on; });
+  lock(true);
+  try { await storeBook({ ...b, status: lent ? 'lent' : '', lentTo: lent ? lentTo : '', updatedAt: Date.now() }, false); }
+  catch (e) { lock(false); if ($('lentSwitch')) $('lentSwitch').checked = isLent(b); toast('Not saved: ' + cloudError(e), 5000); return; }
+  render(); if ($('detailDlg').open && detailId === b.id) openDetail(b.id);
+  toast(!lent ? 'Marked as returned' : lentTo ? `Lent to ${lentTo}` : 'Marked as lent out');
 }
 
 /* ---------- Scanner ---------- */
@@ -677,7 +684,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=32');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=33');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -1053,9 +1060,9 @@ async function exportJson() {
   toast('Backup ready');
 }
 async function exportCsv() {
-  const cols = ['title', 'subtitle', 'authors', 'isbn', 'publisher', 'year', 'pages', 'language', 'status', 'lentTo', 'shelf', 'copies', 'rating', 'tags', 'notes'];
+  const cols = ['title', 'subtitle', 'authors', 'isbn', 'publisher', 'year', 'pages', 'language', 'lentOut', 'lentTo', 'shelf', 'copies', 'rating', 'tags', 'notes'];
   const cell = v => { v = Array.isArray(v) ? v.join('; ') : String(v ?? ''); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-  const csv = '\ufeff' + [cols.join(','), ...books.map(b => cols.map(c => cell(b[c])).join(','))].join('\n');
+  const csv = '\ufeff' + [cols.join(','), ...books.map(b => cols.map(c => cell(c === 'lentOut' ? (isLent(b) ? 'yes' : '') : c === 'lentTo' && !isLent(b) ? '' : b[c])).join(','))].join('\n');
   await saveFile(new Blob([csv], { type: 'text/csv' }), `bookshelf-${stamp()}.csv`);
 }
 async function importJson(file) {
@@ -1081,7 +1088,7 @@ async function importJson(file) {
 /* ---------- Events ---------- */
 let qT;
 $('q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { ui.q = e.target.value; shown = PAGE; render(); }, 60); });
-for (const id of ['chips', 'sidenav']) $(id).addEventListener('click', e => { const c = e.target.closest('[data-status]'); if (!c) return; ui.status = c.dataset.status; shown = PAGE; render(); });
+for (const id of ['chips', 'sidenav']) $(id).addEventListener('click', e => { const c = e.target.closest('[data-filter]'); if (!c) return; ui.lent = c.dataset.filter === 'lent'; shown = PAGE; render(); });
 $('sort').value = ui.sort;
 $('sort').addEventListener('change', e => { ui.sort = e.target.value; ls.set('sort', ui.sort); render(); });
 $('shelfFilter').addEventListener('change', e => { ui.shelf = e.target.value; shown = PAGE; render(); });
@@ -1115,7 +1122,7 @@ $('editCancel').addEventListener('click', () => $('editDlg').close());
 $('lookupBtn').addEventListener('click', () => runLookup($('f_isbn').value));
 $('f_isbn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runLookup($('f_isbn').value); } });
 $('editScan').addEventListener('click', () => openScanner(code => { $('f_isbn').value = code; runLookup(code); }));
-$('f_status').addEventListener('change', updateLentRow);
+$('f_lent').addEventListener('change', updateLentRow);
 $('f_title').addEventListener('input', () => { if (!(draftCover instanceof Blob) && !draftCoverUrl && !(editing.cover instanceof Blob)) updateCoverPreview(); });
 $('coverCam').addEventListener('change', e => { setCoverFile(e.target.files[0]); e.target.value = ''; });
 $('coverPick').addEventListener('change', e => { setCoverFile(e.target.files[0]); e.target.value = ''; });
@@ -1142,9 +1149,10 @@ $('detailClose').addEventListener('click', () => $('detailDlg').close());
 $('detailEdit').addEventListener('click', () => { const b = books.find(x => x.id === detailId); $('detailDlg').close(); openEdit(b); });
 $('detailBody').addEventListener('click', e => {
   if (e.target.id === 'detailDelete') { const b = books.find(x => x.id === detailId); if (b) deleteBook(b, e.target); return; }
-  const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.status = ''; render(); window.scrollTo(0, 0); return; }
-  const s = e.target.closest('[data-set]'); if (s) quickStatus(s.dataset.set);
+  const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.lent = false; render(); window.scrollTo(0, 0); return; }
 });
+$('detailBody').addEventListener('change', e => { if (e.target.id === 'lentSwitch') setLent(e.target.checked, ''); });
+$('detailBody').addEventListener('submit', e => { e.preventDefault(); setLent(true, $('lentName').value.trim()); });
 
 $('setClose').addEventListener('click', () => $('setDlg').close());
 $('gkey').addEventListener('change', e => ls.set('gkey', e.target.value.trim()));
