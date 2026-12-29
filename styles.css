@@ -120,6 +120,7 @@ main{padding:10px 16px 0}
 @media(min-width:900px){main{padding:16px 0 0}}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:24px 14px}
 @media(min-width:600px){.grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:32px 22px}}
+.grid{align-items:start} /* a stretched button centres its content, which put covers in a row at different heights */
 .book{all:unset;cursor:pointer;display:block}
 .book:focus-visible{outline:2px solid var(--violet-ink);outline-offset:4px;border-radius:12px}
 .cover{aspect-ratio:2/3;border-radius:6px 12px 12px 6px;background:var(--raise);overflow:hidden;position:relative;box-shadow:var(--shadow);transition:transform .25s ease}
