@@ -334,3 +334,4 @@ body.login .searchrow{justify-content:flex-end}
 .linkbtn{display:block;margin:20px auto 0;padding:10px;background:none;border:0;color:var(--violet-ink);font-weight:600;text-decoration:underline;cursor:pointer}
 .linkbtn[hidden]{display:none}
 .member b{font-size:15px}.mrow select{font-size:15px;padding:0 34px 0 12px!important;background-position:right 9px center!important}.mrow .btn{padding:0 12px;font-size:15px}
+#detailDelete{margin-top:24px}
