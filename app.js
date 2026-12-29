@@ -406,8 +406,12 @@ function openEdit(b = null, preset = {}) {
   $('deleteBtn').hidden = !b; $('lookupMsg').textContent = '';
   updateLentRow(); updateCoverPreview();
   if (b) loadCover(b).then(() => { if (editing?.id === b.id && draftCover === undefined && !(editing.cover instanceof Blob)) { editing.cover = books.find(x => x.id === b.id)?.cover || null; updateCoverPreview(); } }).catch(() => {});
-  $('editDlg').showModal();
+  $('editDlg').showModal(); showEditTab('book');
   if (!b && !preset.isbn) setTimeout(() => $('f_isbn').focus(), 50);
+}
+// The form is split into tabs that each fit the screen, so it does not scroll.
+function showEditTab(k) {
+  for (const t of $('editTabs').children) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('epanel-' + t.dataset.tab).hidden = !on; }
 }
 function updateLentRow() { $('lentRow').hidden = !$('f_lent').checked; }
 function updateCoverPreview() {
@@ -428,7 +432,7 @@ function webSearchHint(isbn) {
   const a = document.createElement('a');
   a.href = 'https://www.google.com/search?q=' + encodeURIComponent(isbn); a.target = '_blank'; a.rel = 'noopener';
   a.textContent = 'Search the web for ' + isbn;
-  const m = $('lookupMsg'); m.append(' ', a, '. Copy the title and author from there, and use “Image link” or “Take photo” for the cover.');
+  const m = $('lookupMsg'); m.append(' ', a, '. Copy the title and author from there, and add a picture under Cover.');
 }
 async function runLookup(isbnRaw) {
   const isbn = toIsbn13(isbnRaw);
@@ -466,7 +470,7 @@ async function runLookup(isbnRaw) {
 async function saveEdit(ev) {
   ev.preventDefault();
   const v = Object.fromEntries(F.map(k => [k, $('f_' + k).value.trim()]));
-  if (!v.title) { $('f_title').focus(); toast('A title is needed'); return; }
+  if (!v.title) { showEditTab('book'); $('f_title').focus(); toast('A title is needed'); return; }
   const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
   const isbn = toIsbn13(v.isbn);
   let b = {
@@ -543,25 +547,25 @@ function historyHTML(b) {
 
 /* ---------- Detail ----------
    This page never scrolls: it has tabs, and whatever does not fit in a tab is turned like the pages of a book. */
-let detailId = null, detailTab = 'history';
+let detailId = null, detailTab = '';
 function openDetail(id) {
   const b = books.find(x => x.id === id); if (!b) return;
-  if (id !== detailId || !$('detailDlg').open) detailTab = 'history';
+  if (id !== detailId || !$('detailDlg').open) detailTab = ''; // opens on the first tab
   detailId = id;
   const authors = b.authors || [], chip = a => `<button class="tag" data-q="${esc(a)}">${esc(a)}</button>`;
   const latin = b.latin?.title && INDIC_RE.test(b.title) ? [b.latin.title, (b.latin.authors || []).join(', ')].filter(Boolean).join(' · ') : '';
   const facts = [['Shelf', b.shelf], ['ISBN', [b.isbn, b.isbn10].filter(Boolean).join(' / ')], ['Publisher', b.publisher],
     ['Year', b.year], ['Pages', b.pages], ['Language', b.language], ['Copies', b.copies > 1 ? b.copies : ''], ['Rating', '★'.repeat(b.rating || 0)]].filter(f => f[1]);
   const about = [b.notes && `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>`, b.description && `<h3>About</h3><p class="desc">${esc(b.description)}</p>`].filter(Boolean).join('');
-  const tabs = [['history', 'History', historyHTML(b)],
+  const tabs = [...(about ? [['about', 'About', about]] : []),
     ['details', 'Details', `<dl class="facts"><div data-full="dTitle" hidden><dt>Title</dt><dd>${esc(b.title)}</dd></div>
       <div data-full="dSub" hidden><dt>Subtitle</dt><dd>${esc(b.subtitle)}</dd></div><div data-full="dLatin" hidden><dt>In English letters</dt><dd>${esc(latin)}</dd></div>
       ${authors.length ? `<div><dt>${authors.length > 1 ? 'Authors' : 'Author'}</dt><dd>${esc(authors.join(', '))}</dd></div>` : ''}
       ${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}
       ${(b.tags || []).length ? `<div><dt>Tags</dt><dd class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</dd></div>` : ''}</dl>
       ${facts.length || authors.length || (b.tags || []).length ? '' : '<p class="note none">No details yet.</p>'}`],
-    ...(about ? [['about', 'About', about]] : [])];
-  if (!tabs.some(t => t[0] === detailTab)) detailTab = 'history';
+    ['history', 'History', historyHTML(b)]];
+  if (!tabs.some(t => t[0] === detailTab)) detailTab = tabs[0][0];
   $('detailBody').innerHTML = `
     <div class="dcover"><div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}</div></div>
     <div class="dhead">
@@ -764,7 +768,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=34');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=35');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -1197,7 +1201,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !$('scanDlg').hidde
 $('scanFile').addEventListener('change', e => { scanFromPhoto(e.target.files[0]); e.target.value = ''; });
 $('scanManual').addEventListener('click', () => {
   stopScanner();
-  if ($('editDlg').open) { $('f_isbn').focus(); return; }
+  if ($('editDlg').open) { showEditTab('book'); $('f_isbn').focus(); return; }
   openEdit();
 });
 
@@ -1237,10 +1241,11 @@ $('detailBody').addEventListener('click', e => {
   const turn = e.target.closest('[data-turn]'); if (turn) { turnPage(+turn.dataset.turn); return; }
   const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.lent = false; render(); window.scrollTo(0, 0); return; }
 });
-$('detailBody').addEventListener('keydown', e => { // arrow keys: between tabs when a tab is focused
-  const tabs = [...$('detailBody').querySelectorAll('[role=tab]')], i = tabs.indexOf(e.target), d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+$('editTabs').addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) showEditTab(t.dataset.tab); });
+for (const [box, show] of [['detailBody', showTab], ['editTabs', showEditTab]]) $(box).addEventListener('keydown', e => { // arrow keys: between tabs when a tab is focused
+  const tabs = [...$(box).querySelectorAll('[role=tab]')], i = tabs.indexOf(e.target), d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (i < 0 || !d) return;
-  const t = tabs[(i + d + tabs.length) % tabs.length]; showTab(t.dataset.tab); t.focus(); e.preventDefault();
+  const t = tabs[(i + d + tabs.length) % tabs.length]; show(t.dataset.tab); t.focus(); e.preventDefault();
 });
 $('detailBody').addEventListener('input', e => { if (e.target.id === 'lentName') $('lentForm').classList.toggle('dirty', e.target.value.trim() !== e.target.defaultValue); });
 let swipe = null; // swipe left or right to turn the page
