@@ -469,7 +469,7 @@ async function saveEdit(ev) {
   if (!v.title) { $('f_title').focus(); toast('A title is needed'); return; }
   const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
   const isbn = toIsbn13(v.isbn);
-  const b = {
+  let b = {
     ...editing, ...v,
     status: $('f_lent').checked ? 'lent' : '', lentTo: $('f_lent').checked ? v.lentTo : '',
     isbn, isbn10: isbn.length === 13 ? isbn13to10(isbn) : '',
@@ -487,6 +487,8 @@ async function saveEdit(ev) {
   }
   const isNew = !books.some(x => x.id === b.id), save = $('editSave');
   save.disabled = true; save.textContent = 'Saving…';
+  const old = books.find(x => x.id === b.id);
+  b = logSave(old, { ...b, history: old?.history || b.history || {} }, draftCover !== undefined || (b.coverUrl || '') !== (old?.coverUrl || ''));
   try { await storeBook(b, draftCover !== undefined && !(isNew && !draftCover)); }
   catch (e) { toast('Not saved: ' + cloudError(e) + ' Your text is still here, so you can try again.', 6000); return; }
   finally { save.disabled = false; save.textContent = 'Save'; }
@@ -495,44 +497,122 @@ async function saveEdit(ev) {
   toast(isNew ? `Added “${b.title}”` : 'Saved');
 }
 
-/* ---------- Detail ---------- */
-let detailId = null;
+/* ---------- History ----------
+   Each book carries its own log: { <id>: { at, by, act, to?, changes? } }. Entries are only ever added. */
+const FIELD_NAME = { isbn: 'ISBN', title: 'Title', subtitle: 'Subtitle', authors: 'Author', publisher: 'Publisher', year: 'Year', pages: 'Pages', language: 'Language', rating: 'Rating', shelf: 'Shelf', copies: 'Copies', tags: 'Tags', description: 'Description', notes: 'My notes' };
+const LONG_FIELDS = ['description', 'notes'];             // only the fact that they changed is kept, not the text
+const flat = v => (Array.isArray(v) ? v.join(', ') : String(v || '')).trim();
+function withLog(b, act, extra = {}) {
+  const at = Date.now(), id = at.toString(36) + randomId().slice(0, 8);
+  return { ...b, history: { ...b.history, [id]: { at, by: acct().name || acct().email, act, ...extra } } };
+}
+// What a save did to a book, written into its history.
+function logSave(old, b, coverChanged) {
+  if (!old) { b = withLog(b, 'added'); return isLent(b) ? withLog(b, 'lent', { to: b.lentTo || '' }) : b; }
+  const changes = Object.keys(FIELD_NAME).filter(k => flat(old[k]) !== flat(b[k]))
+    .map(k => LONG_FIELDS.includes(k) ? { field: k } : { field: k, from: flat(old[k]).slice(0, 120), to: flat(b[k]).slice(0, 120) });
+  if (coverChanged) changes.push({ field: 'cover' });
+  if (changes.length) b = withLog(b, 'edited', { changes });
+  return logLent(old, b);
+}
+function logLent(old, b) {
+  if (isLent(b)) return !isLent(old) || (old.lentTo || '') !== (b.lentTo || '') ? withLog(b, 'lent', { to: b.lentTo || '' }) : b;
+  return isLent(old) ? withLog(b, 'returned', { to: old.lentTo || '' }) : b;
+}
+const ACTS = { added: 'Added to the library', edited: 'Edited', lent: 'Lent out', returned: 'Returned', imported: 'Imported from Google Drive', restored: 'Restored from a backup' };
+const when = t => { const d = new Date(t); return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
+function historyOf(b) { // newest first
+  const log = Object.values(b.history || {}).filter(e => e && ACTS[e.act] && e.at > 0).sort((x, y) => x.at - y.at);
+  // Switching "Lent out" on and then typing the name is one event to a person, so show it once.
+  const out = log.filter((e, i) => !(e.act === 'lent' && !e.to && log[i + 1]?.act === 'lent' && log[i + 1].by === e.by));
+  // Books from before the history existed: show what is still known about them.
+  if (isLent(b) && !out.some(e => e.act === 'lent')) out.unshift({ act: 'lent', to: b.lentTo || '', early: true });
+  if (!out.some(e => e.act === 'added') && b.addedAt) out.unshift({ act: 'added', at: b.addedAt });
+  return out.reverse();
+}
+function historyHTML(b) {
+  const val = (k, v) => !v || (k === 'rating' && v === '0') ? 'none' : k === 'rating' ? '★'.repeat(Math.min(5, +v || 0)) : v;
+  const change = c => c.field === 'cover' ? '<li>Cover changed</li>' : !FIELD_NAME[c.field] ? ''
+    : LONG_FIELDS.includes(c.field) ? `<li>${FIELD_NAME[c.field]} changed</li>`
+    : `<li>${FIELD_NAME[c.field]}: <s>${esc(val(c.field, c.from))}</s> → ${esc(val(c.field, c.to))}</li>`;
+  return `<ol class="log">${historyOf(b).map(e => `<li class="${e.act}">
+    <b>${e.act === 'lent' && e.to ? `Lent to ${esc(e.to)}` : e.act === 'returned' && e.to ? `Returned by ${esc(e.to)}` : ACTS[e.act]}</b>
+    <small>${e.early ? 'Date not recorded' : esc(when(e.at))}${e.by ? ` · ${esc(e.by)}` : ''}</small>
+    ${Array.isArray(e.changes) ? `<ul>${e.changes.map(change).join('')}</ul>` : ''}</li>`).join('')}</ol>`;
+}
+
+/* ---------- Detail ----------
+   This page never scrolls: it has tabs, and whatever does not fit in a tab is turned like the pages of a book. */
+let detailId = null, detailTab = 'history';
 function openDetail(id) {
   const b = books.find(x => x.id === id); if (!b) return;
+  if (id !== detailId || !$('detailDlg').open) detailTab = 'history';
   detailId = id;
-  const facts = [['Lent to', isLent(b) && readOnly() ? b.lentTo || 'Someone' : ''],
-    ['Shelf', b.shelf], ['ISBN', [b.isbn, b.isbn10].filter(Boolean).join(' / ')], ['Publisher', b.publisher],
-    ['Year', b.year], ['Pages', b.pages], ['Language', b.language], ['Copies', b.copies > 1 ? b.copies : ''],
-    ['Added', b.addedAt ? new Date(b.addedAt).toLocaleDateString() : '']].filter(f => f[1]);
+  const authors = b.authors || [], chip = a => `<button class="tag" data-q="${esc(a)}">${esc(a)}</button>`;
+  const latin = b.latin?.title && INDIC_RE.test(b.title) ? [b.latin.title, (b.latin.authors || []).join(', ')].filter(Boolean).join(' · ') : '';
+  const facts = [['Shelf', b.shelf], ['ISBN', [b.isbn, b.isbn10].filter(Boolean).join(' / ')], ['Publisher', b.publisher],
+    ['Year', b.year], ['Pages', b.pages], ['Language', b.language], ['Copies', b.copies > 1 ? b.copies : ''], ['Rating', '★'.repeat(b.rating || 0)]].filter(f => f[1]);
+  const about = [b.notes && `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>`, b.description && `<h3>About</h3><p class="desc">${esc(b.description)}</p>`].filter(Boolean).join('');
+  const tabs = [['history', 'History', historyHTML(b)],
+    ['details', 'Details', `<dl class="facts"><div data-full="dTitle" hidden><dt>Title</dt><dd>${esc(b.title)}</dd></div>
+      <div data-full="dSub" hidden><dt>Subtitle</dt><dd>${esc(b.subtitle)}</dd></div><div data-full="dLatin" hidden><dt>In English letters</dt><dd>${esc(latin)}</dd></div>
+      ${authors.length ? `<div><dt>${authors.length > 1 ? 'Authors' : 'Author'}</dt><dd>${esc(authors.join(', '))}</dd></div>` : ''}
+      ${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}
+      ${(b.tags || []).length ? `<div><dt>Tags</dt><dd class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</dd></div>` : ''}</dl>
+      ${facts.length || authors.length || (b.tags || []).length ? '' : '<p class="note none">No details yet.</p>'}`],
+    ...(about ? [['about', 'About', about]] : [])];
+  if (!tabs.some(t => t[0] === detailTab)) detailTab = 'history';
   $('detailBody').innerHTML = `
+    <div class="dcover"><div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}</div></div>
     <div class="dhead">
-      <div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}</div>
-      <div>
-        <h3>${esc(b.title)}</h3>
-        ${b.subtitle ? `<p class="sub">${esc(b.subtitle)}</p>` : ''}
-        ${b.latin?.title && INDIC_RE.test(b.title) ? `<p class="sub latin">${esc(b.latin.title)}${b.latin.authors?.length ? ' · ' + esc(b.latin.authors.join(', ')) : ''}</p>` : ''}
-        <div class="tags">${(b.authors || []).map(a => `<button class="tag" data-q="${esc(a)}">${esc(a)}</button>`).join('')}</div>
-        ${b.rating ? `<div class="stars" aria-label="${b.rating} stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}
-      </div>
+      <h3 id="dTitle">${esc(b.title)}</h3>
+      ${b.subtitle ? `<p class="sub" id="dSub">${esc(b.subtitle)}</p>` : ''}
+      ${latin ? `<p class="sub latin" id="dLatin">${esc(latin)}</p>` : ''}
+      <div class="tags">${authors.slice(0, 2).map(chip).join('')}${authors.length > 2 ? `<button class="tag" data-tab="details">+${authors.length - 2}</button>` : ''}</div>
+      ${b.rating ? `<div class="stars" aria-label="${b.rating} stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}
     </div>
-    ${readOnly() ? '' : `<div class="lentbox">
-      <label class="switch">Lent out <input type="checkbox" role="switch" id="lentSwitch" ${isLent(b) ? 'checked' : ''}></label>
-      ${isLent(b) ? `<form id="lentForm"><input id="lentName" aria-label="Lent to" placeholder="Lent to: name and date" value="${esc(b.lentTo || '')}" enterkeyhint="done"><button class="btn solid">Save</button></form>` : ''}
-    </div>`}
-    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-    ${(b.tags || []).length ? `<div class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
-    ${b.notes ? `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>` : ''}
-    ${b.description ? `<h3>About</h3><p class="desc">${esc(b.description)}</p>` : ''}
-    ${readOnly() ? '' : '<button type="button" class="btn danger wide" id="detailDelete">Delete this book</button>'}`;
-  $('detailDlg').showModal(); watchCovers($('detailBody'));
+    <div class="lentbox">${readOnly() ? `<p>${isLent(b) ? `Lent to ${esc(b.lentTo || 'someone')}` : 'On the shelf'}</p>` : `
+      <label class="lentlabel" for="lentSwitch">${isLent(b) ? 'Lent to' : 'Lent out'}</label>
+      ${isLent(b) ? `<form id="lentForm"><input id="lentName" aria-label="Lent to" placeholder="Who has it?" value="${esc(b.lentTo || '')}" autocomplete="off" enterkeyhint="done"><button class="btn solid">Save</button></form>` : ''}
+      <span class="switch"><input type="checkbox" role="switch" id="lentSwitch" aria-label="Lent out" ${isLent(b) ? 'checked' : ''}></span>`}
+    </div>
+    <div class="dmain">
+      <div class="dtabs" role="tablist">${tabs.map(([k, name]) => `<button type="button" role="tab" id="tab-${k}" data-tab="${k}" aria-controls="panel-${k}">${name}</button>`).join('')}</div>
+      ${tabs.map(([k, , html]) => `<div class="dpanel" role="tabpanel" id="panel-${k}" aria-labelledby="tab-${k}">${html}</div>`).join('')}
+    </div>
+    <div class="dfoot">
+      <div class="pager" id="pager"><button type="button" class="round small" data-turn="-1" aria-label="Previous page">${ico('chev')}</button><span id="pageNo" aria-live="polite"></span><button type="button" class="round small" data-turn="1" aria-label="Next page">${ico('chev')}</button></div>
+      ${readOnly() ? '' : '<button type="button" class="btn danger" id="detailDelete">Delete this book</button>'}
+    </div>`;
+  if (!$('detailDlg').open) $('detailDlg').showModal();
+  watchCovers($('detailBody'));
+  // Anything cut short beside the cover is given in full under Details.
+  for (const row of $('detailBody').querySelectorAll('[data-full]')) { const el = $(row.dataset.full); row.hidden = !el || el.scrollHeight <= el.clientHeight + 2; }
+  showTab(detailTab);
 }
+function showTab(k) {
+  detailTab = k;
+  for (const t of $('detailBody').querySelectorAll('[role=tab]')) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
+  for (const p of $('detailBody').querySelectorAll('.dpanel')) p.hidden = p.id !== 'panel-' + k;
+  turnPage(0, true);
+}
+// The open tab is laid out in columns exactly one page wide; turning a page moves by one column.
+function turnPage(by, first) {
+  const p = $('panel-' + detailTab); if (!p || !$('detailDlg').open) return;
+  const w = p.clientWidth + PAGE_GAP, pages = Math.max(1, Math.round((p.scrollWidth + PAGE_GAP) / w));
+  const n = Math.min(pages - 1, Math.max(0, (first ? 0 : +p.dataset.page || 0) + by));
+  p.dataset.page = n; p.scrollLeft = n * w;
+  $('pager').classList.toggle('one', pages < 2); $('pageNo').textContent = `${n + 1} of ${pages}`;
+  const [prev, next] = $('pager').querySelectorAll('button'); prev.disabled = n === 0; next.disabled = n === pages - 1;
+}
+const PAGE_GAP = 24;                                      // same as column-gap of .dpanel
 async function setLent(lent, lentTo) {
   const b = books.find(x => x.id === detailId); if (!b || readOnly()) return;
   const lock = on => $('detailBody').querySelectorAll('.lentbox input, .lentbox button').forEach(el => { el.disabled = on; });
   lock(true);
-  try { await storeBook({ ...b, status: lent ? 'lent' : '', lentTo: lent ? lentTo : '', updatedAt: Date.now() }, false); }
+  try { await storeBook(logLent(b, { ...b, status: lent ? 'lent' : '', lentTo: lent ? lentTo : '', updatedAt: Date.now() }), false); }
   catch (e) { lock(false); if ($('lentSwitch')) $('lentSwitch').checked = isLent(b); toast('Not saved: ' + cloudError(e), 5000); return; }
-  render(); if ($('detailDlg').open && detailId === b.id) openDetail(b.id);
+  render(); if ($('detailDlg').open && detailId === b.id) { openDetail(b.id); if (lent && !lentTo) $('lentName')?.focus({ preventScroll: true }); }
   toast(!lent ? 'Marked as returned' : lentTo ? `Lent to ${lentTo}` : 'Marked as lent out');
 }
 
@@ -684,7 +764,7 @@ const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    if (!window.FB) await loadScript('vendor/firebase.js?v=33');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=34');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -798,7 +878,7 @@ async function doRefresh() {
       const l = byId.get(r.id);
       if (r.deleted) { v.gone.set(r.id, verOf(r)); if (l) { byId.delete(r.id); dropURL(r.id); changed = true; } continue; }
       v.gone.delete(r.id);
-      if (l && verOf(l) === verOf(r) && coverVer(l) === coverVer(r)) continue;
+      if (l && verOf(l) === verOf(r) && coverVer(l) === coverVer(r) && Object.keys(l.history || {}).length === Object.keys(r.history || {}).length) continue;
       const keep = l && l.cover instanceof Blob && coverVer(l) === coverVer(r);
       if (!keep) dropURL(r.id);
       byId.set(r.id, indexBook({ ...r, cover: keep ? l.cover : null })); changed = true;
@@ -866,7 +946,11 @@ async function storeBook(b, withCover) {
   }
   const { _s, cover, synced, coverSynced, ...meta } = b;
   const rec = JSON.parse(JSON.stringify({ ...meta, coverVer: coverVer(b), updatedAt: verOf(b) }, (k, x) => typeof x === 'string' ? x.slice(0, 50000) : x));
-  await FB.setDoc(bookRef(b.id), { ...rec, rev: FB.serverTimestamp() });
+  // Every field is replaced, except that history entries are added one by one: two people saving at once both stay in it.
+  const { history, ...fields } = rec, data = { ...fields, deleted: FB.deleteField(), rev: FB.serverTimestamp() };
+  const mask = Object.keys(data).map(k => new FB.FieldPath(k)), log = history && typeof history === 'object' ? Object.keys(history) : [];
+  if (log.length) { data.history = history; mask.push(...log.map(k => new FB.FieldPath('history', k))); }
+  await FB.setDoc(bookRef(b.id), data, { mergeFields: mask });
   const mine = indexBook({ ...rec, cover: cover instanceof Blob ? b.cover : null }), i = books.findIndex(x => x.id === b.id);
   if (withCover) dropURL(b.id);
   if (i >= 0) books[i] = mine; else books.push(mine);
@@ -981,7 +1065,7 @@ async function importFromDrive() {
       b.cover = fid ? await (await get(`/${fid}?alt=media`)).blob() : null;
       if (b.coverVer && !fid) noCover++;
       b.coverVer = fid ? b.coverVer : 0;
-      await storeBook(b, !!fid || have.has(b.id)); toast(`Importing book ${++n} of ${todo.length}`, 60000);
+      await storeBook(withLog({ ...b, history: have.get(b.id)?.history }, 'imported'), !!fid || have.has(b.id)); toast(`Importing book ${++n} of ${todo.length}`, 60000);
     });
     toast(`${plural(n)} imported from Google Drive${noCover ? `, ${noCover} without a cover` : ''}`, 6000);
   } catch (e) { toast('Import stopped: ' + cloudError(e), 7000); } finally { btn.disabled = false; render(); }
@@ -1078,7 +1162,7 @@ async function importJson(file) {
       if (cur && (cur.updatedAt || 0) > (r.updatedAt || 0)) continue;
       const { coverData, synced, coverSynced, ...rec } = r;
       if (coverData) rec.cover = await dataURLToBlob(coverData);
-      recs.push([rec, !!coverData]); cur ? updated++ : added++;
+      recs.push([withLog({ ...rec, history: { ...rec.history, ...cur?.history } }, 'restored'), !!coverData]); cur ? updated++ : added++;
     }
     recs.forEach(([r]) => { r.coverVer = r.cover instanceof Blob ? r.coverVer || verOf(r) || 1 : 0; });
     await storeMany(recs, 'Restoring book'); render();
@@ -1149,8 +1233,24 @@ $('detailClose').addEventListener('click', () => $('detailDlg').close());
 $('detailEdit').addEventListener('click', () => { const b = books.find(x => x.id === detailId); $('detailDlg').close(); openEdit(b); });
 $('detailBody').addEventListener('click', e => {
   if (e.target.id === 'detailDelete') { const b = books.find(x => x.id === detailId); if (b) deleteBook(b, e.target); return; }
+  const tab = e.target.closest('[data-tab]'); if (tab) { showTab(tab.dataset.tab); return; }
+  const turn = e.target.closest('[data-turn]'); if (turn) { turnPage(+turn.dataset.turn); return; }
   const t = e.target.closest('[data-q]'); if (t) { $('detailDlg').close(); $('q').value = ui.q = t.dataset.q; ui.lent = false; render(); window.scrollTo(0, 0); return; }
 });
+$('detailBody').addEventListener('keydown', e => { // arrow keys: between tabs when a tab is focused
+  const tabs = [...$('detailBody').querySelectorAll('[role=tab]')], i = tabs.indexOf(e.target), d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (i < 0 || !d) return;
+  const t = tabs[(i + d + tabs.length) % tabs.length]; showTab(t.dataset.tab); t.focus(); e.preventDefault();
+});
+$('detailBody').addEventListener('input', e => { if (e.target.id === 'lentName') $('lentForm').classList.toggle('dirty', e.target.value.trim() !== e.target.defaultValue); });
+let swipe = null; // swipe left or right to turn the page
+$('detailBody').addEventListener('touchstart', e => { swipe = e.touches.length === 1 && e.target.closest('.dpanel') ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+$('detailBody').addEventListener('touchend', e => {
+  if (!swipe) return;
+  const x = e.changedTouches[0].clientX - swipe[0], y = e.changedTouches[0].clientY - swipe[1]; swipe = null;
+  if (Math.abs(x) > 40 && Math.abs(x) > 1.5 * Math.abs(y)) turnPage(x < 0 ? 1 : -1);
+}, { passive: true });
+new ResizeObserver(() => { if ($('detailDlg').open) turnPage(0); }).observe($('detailBody'));
 $('detailBody').addEventListener('change', e => { if (e.target.id === 'lentSwitch') setLent(e.target.checked, ''); });
 $('detailBody').addEventListener('submit', e => { e.preventDefault(); setLent(true, $('lentName').value.trim()); });
 
