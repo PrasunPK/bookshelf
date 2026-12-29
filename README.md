@@ -4,21 +4,22 @@ A Progressive Web App (PWA). Plain HTML/CSS/JS, no build step. The library lives
 
 ## What it does
 - **Scan a barcode** with the phone camera (native BarcodeDetector on Android Chrome, ZXing-C++ WebAssembly on iPhone/others), or read it from a photo, or type the ISBN.
-- **Auto-fills details** from Open Library + Google Books (both free, no key needed) and downloads the cover so it works offline.
+- **Auto-fills details** from Open Library + Google Books (both free, no key needed) and downloads the cover.
 - **Your own cover photo**: take a picture or pick one; it is resized to ~900px JPEG to save space.
 - **Fast search** across title, author, ISBN, tags, shelf, notes, lent-to (accent-insensitive, multi-word), plus status chips (Unread / Reading / Read / Lent out / Wishlist), shelf filter, sort, grid or list view.
 - **Duplicate check**: scanning a book you already own opens it instead.
 - **Backup / restore** to a single JSON file (covers included) and **CSV export** for spreadsheets.
-- Works **offline** and can be **installed to the home screen**.
+- Can be **installed to the home screen**.
 
 ## Where the data lives (why it costs nothing)
 - One library in Cloud Firestore on Firebase's free Spark plan (no payment card): `library/main` holds the owner and invited emails, `library/main/books/*` the books, `library/main/covers/*` compressed covers.
 - **Login**: Google. The first account to sign in owns the library. The session stays on the device until sign-out.
 - **Sharing**: the owner invites people by Google email, view or edit. `firestore.rules` enforces it; publish that file in the Firebase console (Firestore > Rules) whenever it changes.
-- Every device keeps a full copy in IndexedDB, so browsing works offline. Only changes are fetched or sent.
+- Nothing is stored on devices except the sign-in and display settings. Books and covers are read when the app is open, so it needs internet.
+- Books saved on a device by earlier versions move online at sign-in and are deleted locally only after they are read back. **Import from Google Drive** (Settings) brings in the library versions before 29 kept in Drive.
 - **Backup / restore** still gives you your own file with every book and cover.
 
-Setup lives in `config.js`: the Firebase web config, and the project's web client ID with `https://prasunpk.github.io/bookshelf/` as an authorised redirect URI. Without them the app keeps books on the device only.
+Setup lives in `config.js`: the Firebase web config, and the project's web client ID with `https://prasunpk.github.io/bookshelf/` as an authorised redirect URI.
 
 ## Free hosting (pick one; the camera needs HTTPS, which all of these give you)
 **GitHub Pages**: create a public repo, upload these files to the root, Settings → Pages → Deploy from branch `main` / root.
@@ -31,5 +32,5 @@ URL: `https://<you>.github.io/<repo>/`
 Then on the phone: open the URL → Share / ⋮ menu → **Add to Home Screen**.
 
 ## Files
-`index.html`, `styles.css`, `app.js` (all app logic), `sw.js` (offline cache – bump `VERSION` after edits),
+`index.html`, `styles.css`, `app.js` (all app logic), `sw.js` (only removes the offline cache of earlier versions; bump the `?v=` numbers in `index.html` after edits),
 `manifest.webmanifest`, `icons/`, `vendor/firebase.js` (Firebase JS SDK 13.5.1, Auth + Firestore Lite, bundled with esbuild, Apache-2.0), `vendor/barcode-detector.js` + `vendor/zxing_reader.wasm` (barcode-detector 3.2.5 / zxing-wasm 3.1.8, MIT; ZXing-C++ Apache-2.0).

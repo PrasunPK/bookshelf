@@ -1,5 +1,5 @@
 /* Bookshelf: a private, offline-first catalog of physical books.
-   Books live in the owner's Firestore library, with a full copy in this browser's IndexedDB. */
+   Books live in the owner's Firestore library, and in memory while the app is open. Nothing is stored on the device. */
 'use strict';
 {
 const $ = id => document.getElementById(id);
@@ -115,37 +115,6 @@ addEventListener('keydown', e => {
   if (open && open.id !== 'editDlg') open.id === 'confirmDlg' ? $('confirmNo').click() : open.close();
 });
 
-/* ---------- IndexedDB ---------- */
-const db = {
-  _p: null,
-  open() {
-    return this._p ??= new Promise((res, rej) => {
-      const r = indexedDB.open('bookshelf', 1);
-      r.onupgradeneeded = () => {
-        const s = r.result.createObjectStore('books', { keyPath: 'id' });
-        s.createIndex('isbn', 'isbn');
-      };
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    });
-  },
-  async tx(mode, fn) {
-    const d = await this.open();
-    return new Promise((res, rej) => {
-      const t = d.transaction('books', mode), s = t.objectStore('books');
-      let out; const r = fn(s);
-      if (r) r.onsuccess = () => { out = r.result; };
-      t.oncomplete = () => res(out);
-      t.onerror = t.onabort = () => rej(t.error);
-    });
-  },
-  all() { return this.tx('readonly', s => s.getAll()); },
-  put(b) { return this.tx('readwrite', s => s.put(b)); },
-  del(id) { return this.tx('readwrite', s => s.delete(id)); },
-  clear() { return this.tx('readwrite', s => s.clear()); },
-  putMany(list) { return this.tx('readwrite', s => { list.forEach(b => s.put(b)); }); }
-};
-
 /* ---------- State ---------- */
 let books = [];
 const urls = new Map();           // id -> object URL for cover blob
@@ -223,17 +192,19 @@ function render() {
   $('count').textContent = document.body.classList.contains('guest') ? `${acct().owner}’s library · ${books.length} book${books.length === 1 ? '' : 's'}`
     : books.length ? `${books.length} book${books.length > 1 ? 's' : ''} on your shelf` : 'Read • Organize • Enjoy';
   $('empty').hidden = books.length > 0;
-  const login = needsLogin(), view = readOnly();
-  document.body.classList.toggle('login', login);
-  $('emptyTitle').innerHTML = login ? 'Your books, <em>everywhere.</em>' : 'Your shelf is <em>empty.</em>';
-  $('emptyText').innerHTML = login ? (cloud.denied ? `<b>${esc(cloud.denied)}</b> has not been invited to this library. Ask the owner to invite this exact address, or sign in with another account.`
-    : 'Sign in with Google to open your library. You stay signed in on this device.')
-    : view ? 'The owner has not added any books yet.' : 'Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.';
+  const ph = cloud.phase, waiting = cloud.old?.length || 0;
+  $('emptyTitle').innerHTML = ph === 'open' ? 'Your shelf is <em>empty.</em>' : ph === 'loading' ? 'Opening your <em>library…</em>' : ph === 'error' ? 'Can’t open your <em>library.</em>' : 'Your books, <em>everywhere.</em>';
+  $('emptyText').innerHTML = ph === 'loading' ? '' : ph === 'error' ? `Your books are kept online, and something went wrong: ${esc(cloud.error)}`
+    : ph === 'login' ? (cloud.denied ? `<b>${esc(cloud.denied)}</b> has not been invited to this library. Ask the owner to invite this exact address, or sign in with another account.`
+      : `Sign in with Google to open your library. You stay signed in on this device.${waiting ? ` <b>${plural(waiting)}</b> saved on this device will move into it.` : ''}`)
+    : readOnly() ? 'The owner has not added any books yet.' : 'Tap <b>Scan</b> to add a book by its barcode, or <b>Add</b> to type it in.';
+  $('emptyDrive').hidden = !(ph === 'open' && acct()?.role === 'owner'); $('emptySignIn').hidden = ph !== 'login'; $('emptyRetry').hidden = ph !== 'error';
+  $('acctCount').textContent = ph === 'open' ? plural(books.length) : '';
   document.body.classList.toggle('is-empty', !books.length);
   const slice = items.slice(0, shown);
   list.innerHTML = slice.map(b => `
     <button class="book" data-id="${esc(b.id)}">
-      <div class="cover">${coverHTML(b)}${b.status && b.status !== 'unread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS_LABEL[b.status])}</span>` : ''}</div>
+      <div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}${b.status && b.status !== 'unread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS_LABEL[b.status])}</span>` : ''}</div>
       <div>
         <div class="t">${esc(b.title || 'Untitled')}</div>
         <div class="a">${esc(authorStr(b))}</div>
@@ -242,7 +213,7 @@ function render() {
     </button>`).join('') +
     (items.length > shown ? `<button class="btn more" id="moreBtn">Show ${Math.min(PAGE, items.length - shown)} more of ${items.length - shown}</button>` : '') +
     (books.length && !items.length ? `<p class="empty" style="grid-column:1/-1">No books match “${esc(ui.q)}”.</p>` : '');
-  renderChips();
+  renderChips(); watchCovers(list);
 }
 
 const ICON = { '': 'grid', unread: 'unread', reading: 'reading', read: 'check', lent: 'lent', wishlist: 'heart' };
@@ -261,15 +232,11 @@ function renderChips() {
   $('viewToggle').innerHTML = ico(ui.view === 'grid' ? 'list' : 'grid');
 }
 
-/* ---------- Theme + profile ---------- */
+/* ---------- Theme ---------- */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $('themeToggle').innerHTML = ico(t === 'dark' ? 'sun' : 'moon');
   $('themeColor').content = t === 'dark' ? '#12111c' : '#f6f4fb';
-}
-function applyName() {
-  const n = ls.get('name', '').trim();
-  $('avatar').innerHTML = n ? esc(n[0].toUpperCase()) : ico('user');
 }
 
 /* ---------- Toast / confirm ---------- */
@@ -418,6 +385,7 @@ async function shrink(file, max = 900, q = 0.82) {
 }
 
 /* ---------- Add / edit ---------- */
+let lastShelf = '';
 let editing = null;      // book being edited (copy)
 let draftCover = undefined; // Blob | null (removed) | undefined (unchanged)
 let draftCoverUrl = '';
@@ -434,10 +402,11 @@ function openEdit(b = null, preset = {}) {
     if (Array.isArray(val)) val = val.join(', ');
     el.value = val ?? (k === 'status' ? 'unread' : k === 'rating' ? '0' : '');
   }
-  if (preset.shelf == null && !b) $('f_shelf').value = ls.get('lastShelf', '');
+  if (preset.shelf == null && !b) $('f_shelf').value = lastShelf;
   $('editTitle').textContent = b ? 'Edit book' : 'Add book';
   $('deleteBtn').hidden = !b; $('lookupMsg').textContent = '';
   updateLentRow(); updateCoverPreview();
+  if (b) loadCover(b).then(() => { if (editing?.id === b.id && draftCover === undefined && !(editing.cover instanceof Blob)) { editing.cover = books.find(x => x.id === b.id)?.cover || null; updateCoverPreview(); } }).catch(() => {});
   $('editDlg').showModal();
   if (!b && !preset.isbn) setTimeout(() => $('f_isbn').focus(), 50);
 }
@@ -446,7 +415,7 @@ function updateCoverPreview() {
   let src = '';
   if (draftCover instanceof Blob) src = URL.createObjectURL(draftCover);
   else if (draftCover === undefined && editing.cover instanceof Blob) src = coverURL(editing);
-  else if (draftCover !== null && draftCoverUrl) src = draftCoverUrl;
+  else if (draftCoverUrl) src = draftCoverUrl;
   const t = $('f_title').value.trim(), a = $('f_authors').value.split(',')[0].trim();
   $('coverPreview').innerHTML = src ? `<img src="${esc(src)}" alt="Cover" data-t="${esc(t)}" data-a="${esc(a)}">` : phHTML(t, a, !t);
 }
@@ -509,22 +478,21 @@ async function saveEdit(ev) {
     updatedAt: Date.now()
   };
   if (draftCover instanceof Blob) { b.cover = draftCover; b.coverUrl = ''; b.coverVer = Date.now(); }
-  else if (draftCover === null) { b.cover = null; b.coverUrl = ''; b.coverVer = Date.now(); }
+  else if (draftCover === null) { b.cover = null; b.coverUrl = draftCoverUrl; b.coverVer = 0; }
   else b.coverUrl = draftCoverUrl || b.coverUrl || '';
   delete b._s;
   if (isbn && !books.some(x => x.id === b.id)) {
     const dup = books.find(x => x.isbn === isbn);
     if (dup && !(await confirmBox(`“${dup.title}” is already in your library. Add another entry anyway?`, 'Add anyway'))) return;
   }
-  await db.put(b);
-  dropURL(b.id);
-  indexBook(b);
-  const i = books.findIndex(x => x.id === b.id);
-  if (i >= 0) books[i] = b; else books.push(b);
-  if (b.shelf) ls.set('lastShelf', b.shelf);
+  const isNew = !books.some(x => x.id === b.id), save = $('editSave');
+  save.disabled = true; save.textContent = 'Saving…';
+  try { await storeBook(b, draftCover !== undefined && !(isNew && !draftCover)); }
+  catch (e) { toast('Not saved: ' + cloudError(e) + ' Your text is still here, so you can try again.', 6000); return; }
+  finally { save.disabled = false; save.textContent = 'Save'; }
+  if (b.shelf) lastShelf = b.shelf;
   $('editDlg').close(); render();
-  toast(i >= 0 ? 'Saved' : `Added “${b.title}”`);
-  scheduleSync();
+  toast(isNew ? `Added “${b.title}”` : 'Saved');
 }
 
 /* ---------- Detail ---------- */
@@ -538,7 +506,7 @@ function openDetail(id) {
     ['Added', b.addedAt ? new Date(b.addedAt).toLocaleDateString() : '']].filter(f => f[1]);
   $('detailBody').innerHTML = `
     <div class="dhead">
-      <div class="cover">${coverHTML(b)}</div>
+      <div class="cover" data-cover="${esc(b.id)}">${coverHTML(b)}</div>
       <div>
         <h3>${esc(b.title)}</h3>
         ${b.subtitle ? `<p class="sub">${esc(b.subtitle)}</p>` : ''}
@@ -552,12 +520,12 @@ function openDetail(id) {
     ${(b.tags || []).length ? `<div class="tags">${b.tags.map(t => `<button class="tag" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
     ${b.notes ? `<h3>My notes</h3><p class="desc">${esc(b.notes)}</p>` : ''}
     ${b.description ? `<h3>About</h3><p class="desc">${esc(b.description)}</p>` : ''}`;
-  $('detailDlg').showModal();
+  $('detailDlg').showModal(); watchCovers($('detailBody'));
 }
 async function quickStatus(k) {
   const b = books.find(x => x.id === detailId); if (!b || readOnly()) return;
-  b.status = k; b.updatedAt = Date.now();
-  const { _s, ...rec } = b; await db.put(rec); indexBook(b); render(); openDetail(b.id); scheduleSync();
+  try { await storeBook({ ...b, status: k, updatedAt: Date.now() }, false); } catch (e) { toast('Not saved: ' + cloudError(e), 5000); return; }
+  render(); openDetail(b.id);
 }
 
 /* ---------- Scanner ---------- */
@@ -690,32 +658,25 @@ function handleScanned(code) {
   runLookup(isbn);
 }
 
-/* ---------- Account + cloud library ----------
-   One library in Firestore, owned by the first Google account that signs in; the owner invites others
-   by email. firestore.rules enforces who may read or write. This device keeps a full copy in IndexedDB,
-   so browsing works offline and only changes travel.
-   Local-only fields on a book: synced (the updatedAt the cloud has), coverSynced (cover version both sides have). */
+/* ---------- Account + online library ----------
+   One library in Firestore, owned by the first Google account that signs in; the owner invites others by
+   email. firestore.rules enforces who may read or write. Books and covers are held in memory only while the
+   app is open. The browser keeps just the Google session (Firebase) and display settings (theme, sort, view). */
 const CFG = window.BOOKSHELF_CONFIG || {};
 const APP_URL = 'https://prasunpk.github.io/bookshelf/';
-const cloudOn = () => !!(CFG.firebase?.apiKey && CFG.signInClientId);
-const acct = () => ls.get('account', null);               // { uid, email, name, role: owner | edit | view, owner }
+const cloud = { ready: null, auth: null, fs: null, lib: null, me: null, denied: '', phase: 'loading', error: '', old: null };
+const acct = () => cloud.me;                              // { uid, email, name, role: owner | edit | view, owner }
 const readOnly = () => acct()?.role === 'view';
-const needsLogin = () => cloudOn() && !acct() && !books.length;
-const cloud = { ready: null, auth: null, fs: null, lib: null, denied: '' };
-const sync = { busy: false, again: false, timer: null, retry: null, delay: 0 };
-const tombs = () => ls.get('tombstones', {});
-function addTomb(ids) { const t = tombs(), now = Date.now(); ids.forEach(id => t[id] = now); ls.set('tombstones', t); }
+const needsLogin = () => !acct();
 const verOf = b => b.updatedAt || b.addedAt || 0;
 const coverVer = b => b.coverVer || (b.cover instanceof Blob ? 1 : 0);
-const isDirty = b => b.synced !== verOf(b);
-const pendingCount = () => books.filter(isDirty).length + Object.keys(tombs()).length;
-const strip = ({ _s, ...rec }) => rec;
 const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 async function pool(items, n, fn) { const it = items.values(); await Promise.all(Array.from({ length: n }, async () => { for (const x of it) await fn(x); })); }
+const plural = n => `${n} book${n === 1 ? '' : 's'}`;
 
 function initCloud() {
   return cloud.ready ??= (async () => {
-    await loadScript('vendor/firebase.js?v=30');
+    if (!window.FB) await loadScript('vendor/firebase.js?v=31');
     const app = FB.initializeApp(CFG.firebase);
     cloud.auth = FB.initializeAuth(app, { persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence] });
     cloud.fs = FB.getFirestore(app);
@@ -726,6 +687,13 @@ function initCloud() {
 const libRef = () => FB.doc(cloud.fs, 'library', 'main');
 const bookRef = id => FB.doc(cloud.fs, 'library', 'main', 'books', id);
 const coverRef = id => FB.doc(cloud.fs, 'library', 'main', 'covers', id);
+const cloudError = e => ({
+  'permission-denied': 'the library refused access. The database rules may not be published yet.',
+  'resource-exhausted': 'today’s free limit is used up. It resets tomorrow.',
+  'unavailable': 'no internet connection.',
+  'auth/network-request-failed': 'no connection to Google.',
+  'auth/invalid-credential': 'Google’s answer was not accepted. Check the Client ID belongs to the Firebase project.'
+}[e.code] || (e instanceof TypeError || !navigator.onLine ? 'no internet connection.' : e.message || String(e)));
 
 /* Sign-in is a full-page trip to Google and back to this same address. Pop-ups and Firebase's own redirect
    helper lose the answer on iPhone (blocked third-party storage, home-screen apps). Firebase then keeps the
@@ -752,15 +720,6 @@ const googleAnswer = (() => {
   } catch {}
   return { error: 'That sign-in did not start in this window. Please tap Sign in again.' };
 })();
-async function finishSignIn() {
-  if (googleAnswer.error) { toast(googleAnswer.error, 5000); return; }
-  syncStatus('Signing in…');
-  try {
-    await initCloud();
-    await FB.signInWithCredential(cloud.auth, FB.GoogleAuthProvider.credential(googleAnswer.token));
-    await enterLibrary();
-  } catch (e) { syncStatus(''); toast('Could not sign in: ' + cloudError(e), 7000); }
-}
 // Returns the role this account has, or '' when it was not invited. Makes the library on the very first sign-in.
 async function readLibrary(mayCreate) {
   const u = cloud.auth.currentUser; let snap;
@@ -777,221 +736,254 @@ async function readLibrary(mayCreate) {
 }
 function setAccount(role) {
   const u = cloud.auth.currentUser;
-  ls.set('account', { uid: u.uid, email: u.email, name: u.displayName || '', role, owner: cloud.lib.ownerName || 'Shared' });
-  if (!ls.get('name', '') && u.displayName) { ls.set('name', u.displayName.split(' ')[0]); applyName(); }
+  cloud.me = { uid: u.uid, email: u.email, name: u.displayName || '', role, owner: cloud.lib.ownerName || 'Shared' };
 }
-async function clearLocal() {
-  await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = [];
-  ls.set('tombstones', {}); ls.set('cursor', null); ls.set('sharedLib', null);
+function forget() { // drop everything held in memory
+  urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = []; cloud.me = cloud.lib = null; view = null;
 }
-async function enterLibrary() {
-  const role = await readLibrary(true), email = cloud.auth.currentUser.email;
-  if (!role) { cloud.denied = email; await FB.signOut(cloud.auth); syncStatus(''); render(); toast(`${email} has not been invited to this library`, 6000); return; }
-  cloud.denied = '';
-  if (!acct()) { // first sign-in here: decide what happens to books already on this device
-    const n = books.length, some = `${n} book${n === 1 ? '' : 's'}`;
-    ls.set('cursor', null);
-    if (ls.get('sharedLib', null)) await clearLocal(); // an old copy of someone else's shelf
-    else if (n && role !== 'owner') {
-      const add = role === 'edit' && await confirmBox(`Add the ${some} on this device to ${cloud.lib.ownerName || 'the shared'}’s library?`, 'Add them');
-      if (!add) {
-        if (!(await confirmBox(`The ${some} on this device will be replaced by the shared library. Save a backup first if you want to keep them. Continue?`, 'Replace'))) { await FB.signOut(cloud.auth); syncStatus(''); return; }
-        await clearLocal();
-      }
+function show(phase, error = '') { cloud.phase = phase; cloud.error = error; applyMode(); render(); }
+
+// Opens the app: finish a sign-in if one is under way, then load the library.
+async function start() {
+  show('loading');
+  try {
+    await initCloud();
+    if (googleAnswer?.error) toast(googleAnswer.error, 5000);
+    else if (googleAnswer?.token && !googleAnswer.used) {
+      await FB.signInWithCredential(cloud.auth, FB.GoogleAuthProvider.credential(googleAnswer.token)); googleAnswer.used = true;
     }
-    for (const k of ['driveOn', 'driveToken', 'syncPending', 'gclient']) localStorage.removeItem(k); // left over from Google Drive sync
-  }
-  else if (role === 'view' && pendingCount()) await clearLocal(); // no longer an editor: take the library as it is
-  setAccount(role); applyMode(); render();
-  await runSync(true);
+    if (!cloud.auth.currentUser) { show('login'); return; }
+    const role = await readLibrary(true);
+    if (!role) { cloud.denied = cloud.auth.currentUser.email; await FB.signOut(cloud.auth); show('login'); return; }
+    cloud.denied = ''; setAccount(role); view = null;
+    await refresh();
+    show('open');
+  } catch (e) { forget(); show('error', cloudError(e)); return; }
+  await moveOldBooks();
+  if (!books.length && acct()?.role === 'owner') readyDrive()?.catch(() => {}); // iPhone only opens Google's window straight from a tap
+  const p = new URLSearchParams(location.search).get('action');
+  if (p && !readOnly()) { history.replaceState(null, '', location.pathname); p === 'scan' ? openScanner(handleScanned) : p === 'add' && openEdit(); }
 }
 async function signOutHere() {
-  if (navigator.onLine && pendingCount()) await runSync(false);
-  const n = pendingCount();
-  if (!(await confirmBox(n && !readOnly() ? `${n} change${n === 1 ? ' has' : 's have'} not reached your library yet and will be lost. Sign out anyway?`
-    : 'Sign out? The books are removed from this device and stay safe in your library.', 'Sign out'))) return;
-  while (sync.busy) await new Promise(r => setTimeout(r, 100));
-  clearTimeout(sync.timer); clearTimeout(sync.retry);
-  try { await initCloud(); await FB.signOut(cloud.auth); } catch (e) { toast('Could not sign out: ' + cloudError(e), 5000); return; }
-  localStorage.removeItem('account'); localStorage.removeItem('name'); applyName(); cloud.lib = null; await clearLocal();
-  $('setDlg').close(); applyMode(); render(); syncStatus(''); toast('Signed out');
+  if (!(await confirmBox('Sign out? Your books stay safe in your online library.', 'Sign out'))) return;
+  try { await FB.signOut(cloud.auth); } catch (e) { toast('Could not sign out: ' + cloudError(e), 5000); return; }
+  $('setDlg').close(); forget(); show('login'); toast('Signed out');
 }
 
-const cloudError = e => ({
-  'permission-denied': 'the library refused access. The database rules may not be published yet.',
-  'resource-exhausted': 'today’s free limit is used up. Changes are saved here and will sync tomorrow.',
-  'auth/network-request-failed': 'no connection to Google.',
-  'auth/invalid-credential': 'Google’s answer was not accepted. Check the Client ID belongs to the Firebase project.'
-}[e.code] || e.message || String(e));
-
-function syncStatus(text) {
-  if (text != null) ls.set('syncStatus', text);
-  const a = acct(), n = a ? pendingCount() : 0, lost = !!a && !!cloud.auth && !cloud.auth.currentUser;
-  $('syncState').textContent = a ? (lost ? 'Signed out. Sign in again to keep syncing.' : ls.get('syncStatus', '') || 'Signed in')
-    : ls.get('syncStatus', '') || (cloudOn() ? 'Not signed in.' : 'Your books are only on this device.');
-  $('acctName').textContent = a ? `${a.name ? a.name + ' · ' : ''}${a.email}` : '';
-  $('signInBtn').hidden = !cloudOn() || (!!a && !lost); $('syncNow').hidden = !a || lost; $('signOutBtn').hidden = !a;
-  $('avatar').classList.toggle('synced', !!a && !n && !lost);
-  $('avatar').classList.toggle('pending', !!a && (n > 0 || lost));
-  $('syncBanner').hidden = !(navigator.onLine && cloudOn() && (lost || (!a && books.length)));
-  $('syncBannerText').textContent = lost ? 'Sign in again to keep syncing' : 'Sign in to keep these books in your account';
-}
-
-/* ---------- Sync ---------- */
-async function pull() {
-  const T = tombs(), cur = ls.get('cursor', null), first = !cur, met = new Set();
-  // Look one minute back so a write that landed out of order is not missed; `recent` skips what we already have.
-  const recent = cur?.recent || {}, from = FB.Timestamp.fromMillis(Math.max(0, (cur?.ms || 0) - 60000));
-  let ms = cur?.ms || 0, last = null, changed = 0;
+/* ---------- Reading ---------- */
+let view = null;                                          // what this open window has read: { ms, recent, gone }
+let refreshing = null;
+function refresh() { return refreshing ??= doRefresh().finally(() => { refreshing = null; }); }
+async function doRefresh() {
+  view ??= { ms: 0, recent: {}, gone: new Map() };
+  const v = view, from = FB.Timestamp.fromMillis(Math.max(0, v.ms - 60000)); // look a minute back for late writes; `recent` skips repeats
+  let last = null, changed = false;
   for (;;) {
-    const parts = [FB.where('rev', '>', from), FB.orderBy('rev'), ...(last ? [FB.startAfter(last)] : []), FB.limit(400)];
+    const parts = [FB.where('rev', '>', from), FB.orderBy('rev'), ...(last ? [FB.startAfter(last)] : []), FB.limit(500)];
     const snap = await FB.getDocs(FB.query(FB.collection(cloud.fs, 'library', 'main', 'books'), ...parts));
-    const byId = new Map(books.map(b => [b.id, b])), toPut = [], toDel = [];
+    if (v !== view) return;                               // signed out meanwhile
+    const byId = new Map(books.map(b => [b.id, b]));
     for (const d of snap.docs) {
-      const { rev, ...r } = d.data(), key = rev.valueOf(); met.add(r.id); ms = Math.max(ms, rev.toMillis());
-      if (recent[r.id]?.key === key) continue;
-      recent[r.id] = { key, ms: rev.toMillis() };
-      if (T[r.id]) { if (r.deleted || T[r.id] < verOf(r)) delete T[r.id]; else continue; }
-      const l = byId.get(r.id), dirty = l && isDirty(l);
-      if (r.deleted) { if (l && !(dirty && verOf(l) > verOf(r))) toDel.push(r.id); continue; }
-      if (dirty && verOf(l) > verOf(r)) continue;                      // our newer edit goes up in push()
-      const same = l && verOf(l) === verOf(r) && coverVer(l) === coverVer(r);
-      if (same && !dirty) continue;
-      const ownNewCover = dirty && !same && coverVer(l) !== l.coverSynced;
-      toPut.push(same ? { ...strip(l), coverVer: coverVer(r), synced: verOf(r), coverSynced: coverVer(r) }
-        : { ...r, cover: r.coverVer && l ? l.cover ?? null : null, synced: verOf(r), coverSynced: r.coverVer ? (ownNewCover ? null : l?.coverSynced ?? null) : 0 });
-      if (!same) changed++;
+      const { rev, ...r } = d.data(), key = rev.valueOf(); v.ms = Math.max(v.ms, rev.toMillis());
+      if (v.recent[r.id]?.key === key) continue;
+      v.recent[r.id] = { key, ms: rev.toMillis() };
+      const l = byId.get(r.id);
+      if (r.deleted) { v.gone.set(r.id, verOf(r)); if (l) { byId.delete(r.id); dropURL(r.id); changed = true; } continue; }
+      v.gone.delete(r.id);
+      if (l && verOf(l) === verOf(r) && coverVer(l) === coverVer(r)) continue;
+      const keep = l && l.cover instanceof Blob && coverVer(l) === coverVer(r);
+      if (!keep) dropURL(r.id);
+      byId.set(r.id, indexBook({ ...r, cover: keep ? l.cover : null })); changed = true;
     }
-    if (toPut.length) await db.putMany(toPut);
-    for (const id of toDel) { await db.del(id); dropURL(id); changed++; }
-    if (toPut.length || toDel.length) {
-      const put = new Map(toPut.map(b => [b.id, b])), del = new Set(toDel);
-      toPut.forEach(b => dropURL(b.id));
-      books = books.filter(b => !put.has(b.id) && !del.has(b.id)).concat(toPut.map(indexBook)); render();
-    }
+    books = [...byId.values()];
     last = snap.docs[snap.docs.length - 1];
-    if (snap.docs.length < 400) break;
+    if (snap.docs.length < 500) break;
   }
-  if (first) for (const id in T) if (!met.has(id)) delete T[id];       // deleted here before the cloud ever had it
-  ls.set('tombstones', T);
-  for (const id in recent) if (recent[id].ms < ms - 60000) delete recent[id];
-  ls.set('cursor', { ms, recent });
-  return changed;
+  for (const id in v.recent) if (v.recent[id].ms < v.ms - 60000) delete v.recent[id];
+  if (changed && cloud.phase === 'open') render();
 }
-async function pullCovers() {
-  const want = books.filter(b => !isDirty(b) && b.coverVer && b.coverSynced !== b.coverVer);
-  let done = 0;
-  await pool(want, 6, async w => {
-    const s = await FB.getDoc(coverRef(w.id)), b = books.find(x => x.id === w.id);
-    if (!b || isDirty(b) || b.coverVer !== w.coverVer) return;         // changed meanwhile
-    b.cover = s.exists() ? new Blob([s.data().data.toUint8Array()], { type: 'image/jpeg' }) : null;
-    b.coverSynced = b.coverVer; dropURL(b.id); await db.put(strip(b));
-    if (++done % 24 === 0) { render(); syncStatus(`Fetching covers… ${done} of ${want.length}`); }
-  });
-  if (done) render();
+// Picks up other people's changes, and changes to this account's own access, while the app is open.
+async function checkForChanges() {
+  if (cloud.phase !== 'open' || document.visibilityState !== 'visible' || !navigator.onLine) return;
+  try {
+    const was = acct(), role = await readLibrary(false);
+    if (cloud.phase !== 'open' || acct() !== was) return;
+    if (!role && was.role !== 'owner') {
+      cloud.denied = was.email; await FB.signOut(cloud.auth); forget(); show('login'); toast('The owner has removed your access to this library', 6000); return;
+    }
+    if (role && role !== was.role) { setAccount(role); applyMode(); render(); }
+    await refresh();
+  } catch {}                                              // try again at the next check
 }
+// Covers are fetched when a book comes into view, and only once per visit.
+const coverJobs = new Map();
+function loadCover(b) {
+  if (!b.coverVer || b.cover instanceof Blob) return Promise.resolve();
+  const key = b.id + '@' + b.coverVer;
+  if (!coverJobs.has(key)) coverJobs.set(key, (async () => {
+    const s = await FB.getDoc(coverRef(b.id)), now = books.find(x => x.id === b.id);
+    if (!s.exists() || !now || now.coverVer !== b.coverVer || now.cover instanceof Blob) return;
+    now.cover = new Blob([s.data().data.toUint8Array()], { type: 'image/jpeg' });
+    for (const ph of document.querySelectorAll(`[data-cover="${CSS.escape(b.id)}"]>.ph`)) ph.outerHTML = coverHTML(now);
+  })().finally(() => coverJobs.delete(key)));
+  return coverJobs.get(key);
+}
+const seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); const b = books.find(x => x.id === e.target.dataset.cover); if (b) loadCover(b).catch(() => {}); } }, { rootMargin: '400px' });
+const watchCovers = root => root.querySelectorAll('[data-cover]').forEach(el => { if (el.querySelector('.ph')) seen.observe(el); });
+
+/* ---------- Writing: nothing counts as saved until the online library has confirmed it ---------- */
 // Covers live in the database, so keep them small: about 100 KB each.
-async function cloudCover(blob) {
-  const bmp = await createImageBitmap(blob); let out = null;
-  for (const [max, q] of [[700, .78], [600, .7], [480, .6], [360, .5]]) {
-    const s = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
-    out = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
-    if (out && out.size <= 140000) break;
-  }
-  return out;
+async function smallCover(blob) {
+  try {
+    const bmp = await createImageBitmap(blob); let out = null;
+    for (const [max, q] of [[700, .78], [600, .7], [480, .6], [360, .5]]) {
+      const s = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+      out = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+      if (out && out.size <= 140000) break;
+    }
+    if (out) return out;
+  } catch {}
+  if (blob.size < 890000) return blob;
+  throw new Error('that cover image cannot be read');
 }
-async function push() {
-  const T = tombs(), ids = Object.keys(T), dirty = books.filter(isDirty), total = dirty.length;
+async function storeBook(b, withCover) {
+  if (!navigator.onLine) throw new TypeError('offline');
+  if (withCover) { // the picture goes first, so nobody sees a book whose cover is missing
+    if (b.cover instanceof Blob) {
+      b.cover = await smallCover(b.cover);
+      await FB.setDoc(coverRef(b.id), { data: FB.Bytes.fromUint8Array(new Uint8Array(await b.cover.arrayBuffer())), ver: coverVer(b) });
+    } else await FB.deleteDoc(coverRef(b.id));
+  }
+  const { _s, cover, synced, coverSynced, ...meta } = b;
+  const rec = JSON.parse(JSON.stringify({ ...meta, coverVer: coverVer(b), updatedAt: verOf(b) }, (k, x) => typeof x === 'string' ? x.slice(0, 50000) : x));
+  await FB.setDoc(bookRef(b.id), { ...rec, rev: FB.serverTimestamp() });
+  const mine = indexBook({ ...rec, cover: cover instanceof Blob ? b.cover : null }), i = books.findIndex(x => x.id === b.id);
+  if (withCover) dropURL(b.id);
+  if (i >= 0) books[i] = mine; else books.push(mine);
+}
+async function storeMany(list, label) { // list of [book, withCover]
+  let n = 0;
+  await pool(list, 4, async ([b, c]) => { await storeBook(b, c); if (list.length > 5) toast(`${label} ${++n} of ${list.length}`, 60000); });
+}
+async function removeBooks(ids) {
+  if (!navigator.onLine) throw new TypeError('offline');
   for (const part of chunks(ids, 200)) {
     const w = FB.writeBatch(cloud.fs);
-    for (const id of part) { w.set(bookRef(id), { id, deleted: true, updatedAt: T[id], rev: FB.serverTimestamp() }); w.delete(coverRef(id)); }
+    for (const id of part) { w.set(bookRef(id), { id, deleted: true, updatedAt: Date.now(), rev: FB.serverTimestamp() }); w.delete(coverRef(id)); }
     await w.commit();
-    const now = tombs(); part.forEach(id => { if (now[id] === T[id]) delete now[id]; }); ls.set('tombstones', now);
+    const gone = new Set(part); books = books.filter(b => !gone.has(b.id)); part.forEach(dropURL);
   }
-  let sent = 0;
-  for (const part of chunks(dirty, 50)) {
-    const w = FB.writeBatch(cloud.fs), marks = [];
-    await pool(part, 4, async b => { // the picture goes first, so other devices never see a book whose cover is missing
-      const ver = coverVer(b), v = verOf(b);
-      const { cover, synced, coverSynced, ...meta } = strip(b);
-      if (ver !== (coverSynced ?? 0)) {
-        if (cover instanceof Blob) {
-          const small = await cloudCover(cover).catch(() => null);
-          if (small) await FB.setDoc(coverRef(b.id), { data: FB.Bytes.fromUint8Array(new Uint8Array(await small.arrayBuffer())), ver });
-          else meta.coverVer = 0;                                      // unreadable image: keep it here, send the book without it
-        } else await FB.deleteDoc(coverRef(b.id));
-      }
-      const rec = JSON.parse(JSON.stringify({ ...meta, coverVer: meta.coverVer === 0 ? 0 : ver, updatedAt: v }, (k, x) => typeof x === 'string' ? x.slice(0, 50000) : x));
-      w.set(bookRef(b.id), { ...rec, rev: FB.serverTimestamp() });
-      marks.push([b.id, v, ver]);
-    });
-    await w.commit();
-    const save = [];
-    for (const [id, v, ver] of marks) {
-      const b = books.find(x => x.id === id); if (!b) continue;
-      b.synced = v; if (!b.updatedAt) b.updatedAt = v;
-      if (coverVer(b) === ver) b.coverVer = ver;
-      b.coverSynced = ver; save.push(strip(b));
-    }
-    await db.putMany(save); sent += part.length;
-    if (total > 50) syncStatus(`Saving to your library… ${sent} of ${total}`);
-  }
-  return total + ids.length;
 }
-async function runSync(interactive = false) {
-  if (!cloudOn() || !acct()) return;
-  if (sync.busy) { sync.again = true; return; }
-  sync.busy = true; $('syncNow').disabled = true; clearTimeout(sync.retry);
+
+/* ---------- Books saved on this device by earlier versions ----------
+   They move into the online library, are read back to be sure, and only then is the local copy deleted. */
+async function readOldBooks() {
   try {
-    if (!navigator.onLine) { syncStatus(OFFLINE); return; }
-    await initCloud();
-    if (!cloud.auth.currentUser) { syncStatus(''); return; }
-    if (interactive) syncStatus('Syncing…');
-    const before = acct().role, role = await readLibrary(false);
-    if (!role) {
-      if (before === 'owner') throw Object.assign(new Error(), { code: 'permission-denied' });
-      cloud.denied = acct().email; localStorage.removeItem('account'); await FB.signOut(cloud.auth); await clearLocal();
-      applyMode(); render(); syncStatus(''); toast('The owner has removed your access to this library', 6000); return;
-    }
-    setAccount(role);
-    if (role !== before) { if (role === 'view') await clearLocal(); applyMode(); render(); }
-    const down = await pull();
-    const up = role === 'view' ? 0 : await push();
-    await pullCovers();
-    sync.delay = 0; updateStorageInfo(); listMembers();
-    syncStatus(`Synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${books.length} book${books.length === 1 ? '' : 's'}`);
-    if (interactive) toast(up > 1 ? `${up} changes saved to your library` : 'Up to date'); else if (down) toast(`${down} update${down === 1 ? '' : 's'} from your library`);
-  } catch (e) {
-    const offline = !navigator.onLine || e.code === 'unavailable' || e instanceof TypeError;
-    syncStatus(offline ? OFFLINE : 'Not synced: ' + cloudError(e));
-    sync.delay = Math.min(600000, (sync.delay || 15000) * 2); sync.retry = setTimeout(() => runSync(false), sync.delay);
-    if (interactive) toast(offline ? OFFLINE : 'Not synced: ' + cloudError(e), 5000);
-  } finally {
-    sync.busy = false; $('syncNow').disabled = false;
-    if (sync.again) { sync.again = false; runSync(false); }
-  }
+    if (indexedDB.databases && !(await indexedDB.databases()).some(d => d.name === 'bookshelf')) return [];
+    return await new Promise((res, rej) => {
+      const r = indexedDB.open('bookshelf');
+      r.onerror = () => rej(r.error);
+      r.onsuccess = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('books')) { d.close(); res([]); return; }
+        const q = d.transaction('books').objectStore('books').getAll();
+        q.onsuccess = () => { d.close(); res(q.result); }; q.onerror = () => { d.close(); rej(q.error); };
+      };
+    });
+  } catch { return []; }
 }
-const OFFLINE = 'Offline. Changes are saved here and will sync when you are back online.';
-// Every local change goes up within a second, or as soon as the connection returns.
-function scheduleSync() {
-  if (!acct() || readOnly()) return;
-  syncStatus(); clearTimeout(sync.timer); sync.timer = setTimeout(() => runSync(false), 800);
+function deleteOldStore() {
+  indexedDB.deleteDatabase('bookshelf'); cloud.old = [];
+  for (const k of ['account', 'name', 'cursor', 'tombstones', 'sharedLib', 'syncStatus', 'syncPending', 'driveOn', 'driveToken', 'gclient', 'lastShelf', 'lastBackup', 'scriptChecked', 'plainNamesV1', 'keepOld']) localStorage.removeItem(k);
+}
+async function moveOldBooks() {
+  const old = cloud.old || [];
+  if (!old.length) { deleteOldStore(); return; }
+  const fresh = old.filter(b => b.synced !== verOf(b));   // the rest are copies the online library already gave us
+  if (acct().role !== 'owner' && fresh.length) {
+    if (ls.get('keepOld', false)) return;
+    const add = !readOnly() && await confirmBox(`This device still has ${plural(fresh.length)} saved by an earlier version. Add them to ${acct().owner}’s library?`, 'Add them');
+    if (!add) {
+      if (await confirmBox(`Delete the ${plural(fresh.length)} saved on this device by an earlier version? This cannot be undone.`, 'Delete')) deleteOldStore(); else ls.set('keepOld', true);
+      return;
+    }
+  }
+  if (readOnly()) { deleteOldStore(); return; }
+  try {
+    const now = new Map(books.map(b => [b.id, b]));
+    const move = old.filter(b => now.has(b.id) ? verOf(b) > verOf(now.get(b.id)) : !(view.gone.get(b.id) >= verOf(b)));
+    if (move.length) toast(`Moving ${plural(move.length)} to your online library…`, 60000);
+    await storeMany(move.map(b => [{ ...b }, b.cover instanceof Blob || now.has(b.id)]), 'Moving book');
+    await pool(old, 6, async b => { // read back from the server before letting go of the local copy
+      const s = await FB.getDoc(bookRef(b.id));
+      if (!s.exists()) throw new Error('a book did not arrive');
+      if (s.data().coverVer && !(await FB.getDoc(coverRef(b.id))).exists()) throw new Error('a cover did not arrive');
+    });
+    deleteOldStore(); render();
+    if (move.length) toast(`${plural(move.length)} moved to your online library`, 5000);
+  } catch (e) { render(); toast(`Your books are still safe on this device. Moving them failed: ${cloudError(e)} Reload to try again.`, 9000); }
+}
+
+/* ---------- Import from Google Drive ----------
+   Versions before 29 kept the library in My Drive/Bookshelf (library.json + Covers). Google shows those files
+   only to the client that made them, so this uses the old Drive client. It only reads; Drive is left as it is. */
+const readyDrive = () => window.google?.accounts?.oauth2 ? null : loadScript('https://accounts.google.com/gsi/client');
+async function driveToken() {
+  if (!window.google?.accounts?.oauth2) await readyDrive();
+  return new Promise((res, rej) => google.accounts.oauth2.initTokenClient({
+    client_id: CFG.driveClientId, scope: 'https://www.googleapis.com/auth/drive.file',
+    callback: r => r.access_token ? res(r.access_token) : rej(new Error(r.error_description || r.error || 'Google Drive access was not given')),
+    error_callback: e => rej(new Error(e?.type === 'popup_closed' ? 'the Google window was closed' : e?.type === 'popup_failed_to_open' ? 'the browser blocked the Google window' : 'Google Drive did not answer'))
+  }).requestAccessToken());
+}
+async function importFromDrive() {
+  const btn = $('driveBtn'); btn.disabled = true;
+  try {
+    const token = await driveToken();
+    const get = async path => {
+      const r = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error('Google Drive answered with error ' + r.status); return r;
+    };
+    toast('Looking in Google Drive…', 60000);
+    const files = []; let page = '';
+    do {
+      const r = await (await get(`?q=${encodeURIComponent("trashed=false and (name='library.json' or name contains 'cover-')")}&pageSize=1000&orderBy=modifiedTime desc&fields=nextPageToken,files(id,name)${page && '&pageToken=' + page}`)).json();
+      files.push(...r.files); page = r.nextPageToken || '';
+    } while (page);
+    const found = new Map(), covers = new Map();
+    for (const f of files) if (f.name.startsWith('cover-') && !covers.has(f.name)) covers.set(f.name, f.id);
+    for (const f of files.filter(f => f.name === 'library.json')) // more than one copy: keep the newest version of each book
+      for (const b of (await (await get(`/${f.id}?alt=media`)).json()).books || [])
+        if (b?.id && b.title && !(found.has(b.id) && verOf(found.get(b.id)) >= verOf(b))) found.set(b.id, b);
+    if (!found.size) { toast('No books were found in this account’s Google Drive', 6000); return; }
+    const have = new Map(books.map(b => [b.id, b])), todo = [...found.values()].filter(b => !have.has(b.id) || verOf(b) > verOf(have.get(b.id)));
+    if (!todo.length) { toast(`All ${plural(found.size)} from Drive are already in your library`, 5000); return; }
+    toast('', 1);
+    if (!(await confirmBox(`Google Drive has ${plural(found.size)}. Import ${todo.length === found.size ? 'them' : `the ${todo.length} your library does not have yet`}? Your Drive files are not changed.`, 'Import'))) return;
+    let n = 0, noCover = 0;
+    await pool(todo, 4, async r => {
+      const { _s, cover, synced, coverSynced, ...b } = r, fid = b.coverVer && covers.get(`cover-${b.id}.jpg`);
+      b.cover = fid ? await (await get(`/${fid}?alt=media`)).blob() : null;
+      if (b.coverVer && !fid) noCover++;
+      b.coverVer = fid ? b.coverVer : 0;
+      await storeBook(b, !!fid || have.has(b.id)); toast(`Importing book ${++n} of ${todo.length}`, 60000);
+    });
+    toast(`${plural(n)} imported from Google Drive${noCover ? `, ${noCover} without a cover` : ''}`, 6000);
+  } catch (e) { toast('Import stopped: ' + cloudError(e), 7000); } finally { btn.disabled = false; render(); }
 }
 
 /* ---------- Sharing ---------- */
 function listMembers() {
   const box = $('memberList'); if (acct()?.role !== 'owner') { box.innerHTML = ''; return; }
-  if (!cloud.lib) { box.innerHTML = '<p class="note small">Connect to the internet to see who has access.</p>'; return; }
   const people = Object.entries(cloud.lib.members).sort();
-  box.innerHTML = people.length ? people.map(([m, r]) => `<div class="member" data-member="${esc(m)}"><span><b>${esc(m)}</b></span>
+  box.innerHTML = people.length ? people.map(([m, r]) => `<div class="member" data-member="${esc(m)}"><b>${esc(m)}</b><div class="mrow">
     <select data-role aria-label="Access for ${esc(m)}"><option value="view"${r === 'view' ? ' selected' : ''}>Can view</option><option value="edit"${r === 'edit' ? ' selected' : ''}>Can edit</option></select>
-    <button class="btn ghost" data-send>Send link</button><button class="btn ghost" data-unshare>Remove</button></div>`).join('')
-    : '<p class="note small">Nobody else has access yet.</p>';
+    <button class="btn" data-send>Send link</button><button class="btn quiet" data-unshare>Remove</button></div></div>`).join('')
+    : '<p class="note">Nobody else has access yet.</p>';
 }
 async function setMember(email, role) { // role null removes the person
-  await initCloud();
   await FB.updateDoc(libRef(), new FB.FieldPath('members', email), role || FB.deleteField());
   if (role) cloud.lib.members[email] = role; else delete cloud.lib.members[email];
   listMembers();
@@ -1000,7 +992,6 @@ async function invite() {
   const email = $('shareEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Enter their Google account email'); return; }
   if (email === acct().email.toLowerCase()) { toast('That is your own account'); return; }
-  if (!cloud.lib) { toast('Connect to the internet to invite people'); return; }
   $('shareBtn').disabled = true;
   try { await setMember(email, $('shareRole').value); $('shareEmail').value = ''; toast(`${email} now has access. Tap “Send link” to tell them.`, 5000); }
   catch (e) { toast('Not shared: ' + cloudError(e), 5000); } finally { $('shareBtn').disabled = false; }
@@ -1012,12 +1003,21 @@ async function sendLink(email) {
 }
 // Owner / editor / viewer: what this login may do
 function applyMode() {
-  const a = acct();
+  const a = acct(), open = cloud.phase === 'open';
   document.body.classList.toggle('readonly', readOnly());
   document.body.classList.toggle('guest', !!a && a.role !== 'owner');
+  document.body.classList.toggle('login', !open);
   $('shareOwn').hidden = $('shareHead').hidden = a?.role !== 'owner';
-  $('roleText').textContent = !a ? 'Sign in once on each phone or computer. Your books then appear on all of them, and you stay signed in until you sign out.'
-    : a.role === 'owner' ? 'This is your library. It is the same on every device where you sign in.'
+  $('backupBox').hidden = $('backupHead').hidden = !open;
+  $('dangerBox').hidden = $('dangerHead').hidden = a?.role !== 'owner';
+  $('driveBtn').hidden = a?.role !== 'owner';
+  $('signInBtn').hidden = !!a; $('signOutBtn').hidden = !a;
+  const initial = (a?.name || a?.email || '')[0]?.toUpperCase();
+  $('avatar').innerHTML = initial ? esc(initial) : ico('user');
+  $('acctBadge').innerHTML = initial ? esc(initial) : ico('user');
+  $('acctName').textContent = a ? a.name || a.email : 'Not signed in';
+  $('acctMail').textContent = a ? a.email : 'Sign in to open your library.';
+  $('roleText').textContent = !a ? '' : a.role === 'owner' ? 'Your library is the same on every device where you sign in.'
     : `You’re using ${a.owner}’s library. ${a.role === 'edit' ? 'You can add and edit books.' : 'You can browse and search; only the owner and editors can change it.'}`;
 }
 
@@ -1034,16 +1034,17 @@ async function saveFile(blob, name) {
 }
 const stamp = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 async function exportJson() {
-  toast('Preparing backup…');
+  toast('Preparing backup…', 60000);
+  try { await pool(books, 6, loadCover); } catch (e) { toast('Backup stopped: ' + cloudError(e), 5000); return; }
   const out = [];
   for (const b of books) {
-    const { _s, cover, synced, coverSynced, ...rec } = b;
+    const { _s, cover, ...rec } = b;
     if (cover instanceof Blob) rec.coverData = await blobToDataURL(cover);
     out.push(rec);
   }
   const blob = new Blob([JSON.stringify({ app: 'bookshelf', version: 1, exportedAt: new Date().toISOString(), books: out })], { type: 'application/json' });
   await saveFile(blob, `bookshelf-backup-${stamp()}.json`);
-  ls.set('lastBackup', Date.now()); updateStorageInfo();
+  toast('Backup ready');
 }
 async function exportCsv() {
   const cols = ['title', 'subtitle', 'authors', 'isbn', 'publisher', 'year', 'pages', 'language', 'status', 'lentTo', 'shelf', 'copies', 'rating', 'tags', 'notes'];
@@ -1063,27 +1064,14 @@ async function importJson(file) {
       const cur = books.find(b => b.id === r.id);
       if (cur && (cur.updatedAt || 0) > (r.updatedAt || 0)) continue;
       const { coverData, synced, coverSynced, ...rec } = r;
-      if (cur?.coverSynced != null) rec.coverSynced = cur.coverSynced;
       if (coverData) rec.cover = await dataURLToBlob(coverData);
-      recs.push(rec); cur ? updated++ : added++;
+      recs.push([rec, !!coverData]); cur ? updated++ : added++;
     }
-    recs.forEach(r => { if (r.cover instanceof Blob && !r.coverVer) r.coverVer = r.updatedAt || Date.now(); });
-    await db.putMany(recs);
-    scheduleSync();
-    urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
-    books = (await db.all()).map(indexBook); render(); updateStorageInfo();
+    recs.forEach(([r]) => { r.coverVer = r.cover instanceof Blob ? r.coverVer || verOf(r) || 1 : 0; });
+    await storeMany(recs, 'Restoring book'); render();
     toast(`Restored: ${added} added, ${updated} updated`, 3500);
-  } catch (e) { toast('Could not restore: ' + e.message, 4000); }
+  } catch (e) { render(); toast('Could not restore everything: ' + cloudError(e), 6000); }
 }
-async function updateStorageInfo() {
-  let s = `${books.length} book${books.length === 1 ? "" : "s"} stored on this device.`;
-  try { const e = await navigator.storage?.estimate?.(); if (e?.usage) s += ` Using ${(e.usage / 1048576).toFixed(1)} MB.`; } catch {}
-  try { if (await navigator.storage?.persisted?.()) s += ' Storage is protected from automatic clean-up.'; } catch {}
-  const lb = ls.get('lastBackup', 0);
-  s += lb ? ` Last backup: ${new Date(lb).toLocaleDateString()}.` : ' No backup saved yet.';
-  $('storageInfo').textContent = s;
-}
-
 /* ---------- Events ---------- */
 let qT;
 $('q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { ui.q = e.target.value; shown = PAGE; render(); }, 60); });
@@ -1099,13 +1087,12 @@ $('list').addEventListener('click', e => {
 
 $('navScan').addEventListener('click', () => openScanner(handleScanned));
 $('navAdd').addEventListener('click', () => openEdit());
-const openSettings = () => { listMembers(); $('gkey').value = ls.get('gkey', ''); syncStatus(); $('userName').value = ls.get('name', ''); updateStorageInfo(); $('setDlg').showModal(); };
+const openSettings = () => { if (acct()?.role === 'owner') readyDrive()?.catch(() => {}); listMembers(); $('gkey').value = ls.get('gkey', ''); $('setDlg').showModal(); };
 for (const id of ['navSettings', 'sideSettings', 'avatar']) $(id).addEventListener('click', openSettings);
 $('sideAbout').addEventListener('click', () => $('aboutDlg').showModal());
 $('aboutClose').addEventListener('click', () => $('aboutDlg').close());
 $('emptyScan').addEventListener('click', () => openScanner(handleScanned));
 $('emptyAdd').addEventListener('click', () => openEdit());
-$('userName').addEventListener('input', e => { ls.set('name', e.target.value); applyName(); });
 $('themeToggle').addEventListener('click', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; ls.set('theme', t); applyTheme(t); });
 
 $('scanClose').addEventListener('click', stopScanner);
@@ -1132,14 +1119,13 @@ $('coverLinkUse').addEventListener('click', async () => {
   if (!/^https?:\/\//i.test(u)) { toast('Paste a link that starts with https://'); return; }
   $('coverLinkUse').disabled = true;
   const c = await fetchCover([u]);   // keeps a copy on the phone when the site allows it
-  if (c.blob) draftCover = c.blob; else { draftCover = undefined; draftCoverUrl = u; if (editing.cover instanceof Blob) editing.cover = null; }
+  if (c.blob) draftCover = c.blob; else { draftCover = null; draftCoverUrl = u; }
   $('coverLinkUse').disabled = false; $('coverLinkRow').hidden = true; $('coverLink').value = ''; updateCoverPreview();
 });
 $('coverRemove').addEventListener('click', () => { draftCover = null; draftCoverUrl = ''; updateCoverPreview(); });
 $('deleteBtn').addEventListener('click', async () => {
   if (!(await confirmBox(`Delete “${editing.title}” from your library?`, 'Delete'))) return;
-  await db.del(editing.id); dropURL(editing.id); addTomb([editing.id]); scheduleSync();
-  books = books.filter(b => b.id !== editing.id);
+  try { await removeBooks([editing.id]); } catch (e) { toast('Not deleted: ' + cloudError(e), 5000); return; }
   $('editDlg').close(); if ($('detailDlg').open) $('detailDlg').close(); render(); toast('Deleted');
 });
 
@@ -1157,16 +1143,17 @@ $('exportCsv').addEventListener('click', exportCsv);
 $('importFile').addEventListener('change', e => { importJson(e.target.files[0]); e.target.value = ''; });
 $('wipeBtn').addEventListener('click', async () => {
   if (!books.length) return;
-  if (!(await confirmBox(`Delete all ${books.length} books${acct() ? ' from your library, on every device' : ' from this device'}? Save a backup first if you may want them back.`, 'Delete all'))) return;
-  addTomb(books.map(b => b.id)); scheduleSync();
-  await db.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); books = []; render(); updateStorageInfo(); toast('All books deleted');
+  if (!(await confirmBox(`Delete all ${plural(books.length)} from your library, for everyone, on every device? Save a backup first if you may want them back.`, 'Delete all'))) return;
+  try { await removeBooks(books.map(b => b.id)); toast('All books deleted'); } catch (e) { toast('Not all deleted: ' + cloudError(e), 5000); }
+  render();
 });
 // Close sheets by tapping the dimmed backdrop.
 for (const id of ['detailDlg', 'setDlg', 'aboutDlg']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 for (const id of ['signInBtn', 'emptySignIn']) $(id).addEventListener('click', signIn);
-$('syncBannerBtn').addEventListener('click', signIn);
-$('syncNow').addEventListener('click', () => runSync(true));
+$('emptyRetry').addEventListener('click', start);
+$('driveBtn').addEventListener('click', importFromDrive);
+$('emptyDrive').addEventListener('click', importFromDrive);
 $('signOutBtn').addEventListener('click', signOutHere);
 $('shareBtn').addEventListener('click', invite);
 $('memberList').addEventListener('click', async e => {
@@ -1178,59 +1165,16 @@ $('memberList').addEventListener('change', e => {
   const m = e.target.closest('[data-member]')?.dataset.member; if (!m) return;
   setMember(m, e.target.value).then(() => toast('Access changed'), x => { toast('Not changed: ' + cloudError(x), 5000); listMembers(); });
 });
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(false); });
-addEventListener('online', () => { syncStatus(); runSync(false); });
-addEventListener('offline', () => syncStatus(acct() ? OFFLINE : null));
-setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) runSync(false); }, 60000); // pick up changes from other devices
-
-// One-time: books saved earlier in English letters (Taranatha tantrika samagra) get their own script back,
-// unless the title or author was edited by hand.
-async function nativeScriptMigration() {
-  if (!googleKey() || !navigator.onLine) return;
-  const done = new Set(ls.get('scriptChecked', []));
-  const todo = books.filter(b => b.isbn && !done.has(b.isbn) && SCRIPT_OF[langCode(b.language)] && !INDIC_RE.test(b.title || ''));
-  if (!todo.length) return;
-  const fixed = [];
-  for (const b of todo) {
-    try {
-      done.add(b.isbn);
-      const g = await fromGoogle(b.isbn); if (!g || !marked(g.title)) continue;
-      const r = nativeScript({ ...g, publisher: g.publisher || '' });
-      if (!INDIC_RE.test(r.title)) continue;
-      if (plain(g.title) === b.title) b.title = r.title;
-      if (JSON.stringify(plain(g.authors)) === JSON.stringify(b.authors || [])) b.authors = r.authors;
-      if (!INDIC_RE.test(b.title)) continue;
-      b.latin = r.latin; b.language = r.language; b.updatedAt = Date.now(); indexBook(b);
-      const { _s, ...rec } = b; fixed.push(rec);
-    } catch { done.delete(b.isbn); break; } // offline or quota: try again next time
-  }
-  ls.set('scriptChecked', [...done]);
-  try { if (fixed.length) { await db.putMany(fixed); render(); scheduleSync(); } } catch {}
-}
+addEventListener('visibilitychange', checkForChanges);
+addEventListener('online', () => cloud.phase === 'error' ? start() : checkForChanges());
+setInterval(checkForChanges, 60000);
 
 /* ---------- Boot ---------- */
 (async () => {
-  try { books = (await db.all()).map(indexBook); }
-  catch (e) { toast('Storage is unavailable in this browser mode (private browsing?)', 6000); }
-  applyTheme(document.documentElement.dataset.theme || 'dark'); applyName();
-  if (!ls.get('plainNamesV1', false)) { // one-time cleanup of books saved before accent marks were stripped
-    const fixed = [];
-    for (const b of books) {
-      if (PLAIN_FIELDS.some(k => JSON.stringify(plain(b[k])) !== JSON.stringify(b[k]))) {
-        PLAIN_FIELDS.forEach(k => b[k] = plain(b[k])); b.updatedAt = Date.now(); indexBook(b);
-        const { _s, ...rec } = b; fixed.push(rec);
-      }
-    }
-    try { if (fixed.length) { await db.putMany(fixed); scheduleSync(); } ls.set('plainNamesV1', true); } catch {}
-  }
-  if (!acct()) localStorage.removeItem('syncStatus'); // e.g. an old Google Drive message
+  applyTheme(document.documentElement.dataset.theme || 'dark');
   $('lookupKey').hidden = !!CFG.googleBooksKey && !ls.get('gkey', '');
-  applyMode(); render(); syncStatus(); googleAnswer ? finishSignIn() : runSync(false);
-  nativeScriptMigration();
-  try { await navigator.storage?.persist?.(); } catch {}
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  const params = new URLSearchParams(location.search);
-  if (params.get('action') === 'scan' && !needsLogin()) openScanner(handleScanned);
-  if (params.get('action') === 'add' && !needsLogin()) openEdit();
+  cloud.old = await readOldBooks();
+  await start();
+  try { await navigator.storage?.persist?.(); } catch {}   // protects the sign-in from automatic clean-up
 })();
 }
