@@ -17,19 +17,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=32">
+<link rel="stylesheet" href="styles.css?v=33">
 </head>
 <body class="login">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></symbol>
-    <symbol id="i-unread" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5v13"/></symbol>
-    <symbol id="i-reading" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-6-4-6 4z"/><path d="M9.5 8h5"/></symbol>
-    <symbol id="i-read" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.8 2.8L16.2 9.5"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-lent" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.6 3.2-5.5 6.5-5.5s6 1.9 6.5 5.5"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></symbol>
-    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-8.6-9.6C2.6 7 4.8 4.5 7.6 4.5c1.8 0 3.3 1 4.4 2.6 1.1-1.6 2.6-2.6 4.4-2.6 2.8 0 5 2.5 4.2 5.9C19.5 15.4 12 20 12 20z"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.5 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.5z"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></symbol>
@@ -251,24 +246,14 @@
         <label>Pages <input id="f_pages" name="pages" inputmode="numeric"></label>
         <label>Language <input id="f_language" name="language"></label>
       </div>
-      <div class="two">
-        <label>Status
-          <select id="f_status" name="status">
-            <option value="unread">Unread</option>
-            <option value="reading">Reading</option>
-            <option value="read">Read</option>
-            <option value="lent">Lent out</option>
-            <option value="wishlist">Wishlist</option>
-          </select>
-        </label>
-        <label>Rating
-          <select id="f_rating" name="rating">
-            <option value="0">None</option><option value="1">★</option><option value="2">★★</option>
-            <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
-          </select>
-        </label>
-      </div>
+      <label class="switch">Lent out <input type="checkbox" role="switch" id="f_lent"></label>
       <label id="lentRow">Lent to <input id="f_lentTo" name="lentTo" placeholder="Name and date"></label>
+      <label>Rating
+        <select id="f_rating" name="rating">
+          <option value="0">None</option><option value="1">★</option><option value="2">★★</option>
+          <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
+        </select>
+      </label>
       <div class="two">
         <label>Shelf / location <input id="f_shelf" name="shelf" list="shelfList" placeholder="Living room, shelf 2"></label>
         <label>Copies <input id="f_copies" name="copies" inputmode="numeric" value="1"></label>
@@ -364,7 +349,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 
-<script src="config.js?v=32"></script>
-<script src="app.js?v=32"></script>
+<script src="config.js?v=33"></script>
+<script src="app.js?v=33"></script>
 </body>
 </html>

@@ -6,7 +6,8 @@ A Progressive Web App (PWA). Plain HTML/CSS/JS, no build step. The library lives
 - **Scan a barcode** with the phone camera (native BarcodeDetector on Android Chrome, ZXing-C++ WebAssembly on iPhone/others), or read it from a photo, or type the ISBN.
 - **Auto-fills details** from Open Library + Google Books (both free, no key needed) and downloads the cover.
 - **Your own cover photo**: take a picture or pick one; it is resized to ~900px JPEG to save space.
-- **Fast search** across title, author, ISBN, tags, shelf, notes, lent-to (accent-insensitive, multi-word), plus status chips (Unread / Reading / Read / Lent out / Wishlist), shelf filter, sort, grid or list view.
+- **Fast search** across title, author, ISBN, tags, shelf, notes, lent-to (accent-insensitive, multi-word), plus a Lent out filter, shelf filter, sort, grid or list view.
+- **Lent out**: one switch on each book's page, with who has it.
 - **Duplicate check**: scanning a book you already own opens it instead.
 - **Backup / restore** to a single JSON file (covers included) and **CSV export** for spreadsheets.
 - Can be **installed to the home screen**.

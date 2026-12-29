@@ -142,8 +142,7 @@ main{padding:10px 16px 0}
 .cover .ph.none span{opacity:.75}
 .grid .cover:has(.badge) .ph{padding-top:40px}
 .badge{position:absolute;top:8px;left:10px;z-index:1;background:rgb(18 17 28/.75);color:#fff;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
-.badge::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--gold)}
-.badge.read::before{background:#3ddc97}.badge.reading::before{background:var(--gold)}.badge.wishlist::before{background:#ff7aa8}.badge.lent::before{background:#8b6cff}
+.badge::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px;background:#8b6cff}
 .book .t{font-size:14px;font-weight:600;line-height:1.3;margin-top:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .book .a{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .grid .meta{display:none}
@@ -264,9 +263,6 @@ textarea{resize:vertical}
 .tag{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:500;cursor:pointer;color:var(--ink)}
 .desc{white-space:pre-wrap;font-size:15px;line-height:1.6}
 .stars{color:var(--gold);letter-spacing:2px;margin:4px 0}
-.qs{display:flex;gap:4px;margin-top:12px;background:var(--surface);border:1px solid var(--line);padding:4px;border-radius:999px;width:fit-content;max-width:100%}
-.qs .btn{min-height:34px;border:0;background:transparent;font-size:13px;padding:0 14px;border-radius:999px}
-.qs .btn.solid{background:var(--grad);color:#fff}
 
 .mini{border-radius:22px;padding:22px;max-width:340px;width:calc(100% - 40px);background:var(--surface);border:1px solid var(--line)}
 .mini p{margin:0 0 18px;font-weight:500}
@@ -303,7 +299,7 @@ textarea{resize:vertical}
 .empty h2 em{font-style:normal}
 
 body.readonly #navScan,body.readonly #navAdd,body.readonly #emptyScan,body.readonly #emptyAdd,body.readonly #detailEdit,
-body.readonly .qs,body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}
+body.readonly #wipeBtn,body.readonly label:has(#importFile){display:none!important}
 
 
 /* sign-in and settings */
@@ -335,3 +331,14 @@ body.login .searchrow{justify-content:flex-end}
 .linkbtn[hidden]{display:none}
 .member b{font-size:15px}.mrow select{font-size:15px;padding:0 34px 0 12px!important;background-position:right 9px center!important}.mrow .btn{padding:0 12px;font-size:15px}
 #detailDelete{margin-top:24px}
+
+/* Lent out switch */
+.switch{flex-direction:row;align-items:center;justify-content:space-between;min-height:44px;font-size:15px;color:var(--ink);cursor:pointer}
+.switch input{appearance:none;-webkit-appearance:none;flex:none;width:52px;height:32px;min-height:0;margin:0;padding:0;border:1px solid var(--line);border-radius:999px;background:var(--raise);position:relative;cursor:pointer;transition:background .15s}
+.switch input::before{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgb(0 0 0/.35);transition:transform .15s}
+.switch input:checked{background:var(--grad);border-color:transparent}
+.switch input:checked::before{transform:translateX(20px)}
+.lentbox{margin:16px 0;padding:6px 16px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.lentbox .switch{margin:0}
+.lentbox form{display:flex;flex-direction:row;height:auto;gap:8px;padding:6px 0 10px}
+.lentbox form input{flex:1;min-width:0}
